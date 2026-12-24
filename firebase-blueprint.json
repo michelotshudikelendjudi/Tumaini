@@ -1,0 +1,412 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Compte privé d'un client ou d'un travailleur (PII isolée), couvrant les 26 provinces de la RDC et les 5 langues.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["client", "fundi"]
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "firstName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 20,
+          "pattern": "^\\+243 [89]\\d{2} \\d{3} \\d{3}$"
+        },
+        "province": {
+          "type": "string",
+          "enum": [
+            "Kinshasa", "Kongo-Central", "Kwango", "Kwilu", "Mai-Ndombe",
+            "Équateur", "Sud-Ubangi", "Nord-Ubangi", "Mongala", "Tshuapa",
+            "Bas-Uele", "Haut-Uele", "Ituri", "Tshopo", "Nord-Kivu",
+            "Sud-Kivu", "Maniema", "Sankuru", "Kasaï", "Kasaï-Central",
+            "Kasaï-Oriental", "Lomami", "Tanganyika", "Haut-Lomami",
+            "Lualaba", "Haut-Katanga"
+          ]
+        },
+        "quartier": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "language": {
+          "type": "string",
+          "enum": ["fr", "ln", "sw", "lua", "kg"]
+        },
+        "favoriteFundis": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "role", "fullName", "firstName", "phone", "province", "quartier", "language", "favoriteFundis", "createdAt", "updatedAt"]
+    },
+    "PublicFundi": {
+      "title": "PublicFundi",
+      "description": "Profil public d'un travailleur (sans téléphone ni email privé) dans l'une des 26 provinces de la RDC.",
+      "type": "object",
+      "properties": {
+        "fundiId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "specialty": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "serviceId": {
+          "type": "string",
+          "enum": ["electricite", "plomberie", "maconnerie", "peinture", "menage", "jardinage", "menuiserie", "autres"]
+        },
+        "province": {
+          "type": "string",
+          "enum": [
+            "Kinshasa", "Kongo-Central", "Kwango", "Kwilu", "Mai-Ndombe",
+            "Équateur", "Sud-Ubangi", "Nord-Ubangi", "Mongala", "Tshuapa",
+            "Bas-Uele", "Haut-Uele", "Ituri", "Tshopo", "Nord-Kivu",
+            "Sud-Kivu", "Maniema", "Sankuru", "Kasaï", "Kasaï-Central",
+            "Kasaï-Oriental", "Lomami", "Tanganyika", "Haut-Lomami",
+            "Lualaba", "Haut-Katanga"
+          ]
+        },
+        "quartier": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "yearsExp": {
+          "type": "integer"
+        },
+        "availability": {
+          "type": "string",
+          "enum": ["now", "30min"]
+        },
+        "startingPriceFc": {
+          "type": "integer"
+        },
+        "bio": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 400
+        },
+        "verifiedId": {
+          "type": "boolean"
+        },
+        "rating": {
+          "type": "number"
+        },
+        "reviewCount": {
+          "type": "integer"
+        },
+        "jobsCompleted": {
+          "type": "integer"
+        },
+        "avatarBg": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "initials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["fundiId", "ownerUid", "name", "specialty", "serviceId", "province", "quartier", "yearsExp", "availability", "startingPriceFc", "bio", "verifiedId", "rating", "reviewCount", "jobsCompleted", "avatarBg", "initials", "createdAt", "updatedAt"]
+    },
+    "FundiContact": {
+      "title": "FundiContact",
+      "description": "Numéro de contact isolé d'un travailleur, accessible uniquement aux utilisateurs connectés et vérifiés.",
+      "type": "object",
+      "properties": {
+        "fundiId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 20,
+          "pattern": "^\\+243 [89]\\d{2} \\d{3} \\d{3}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["fundiId", "ownerUid", "phone", "updatedAt"]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Réservation et suivi séquestre entre un client et un fundi.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "clientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "fundiId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fundiOwnerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fundiName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "taskTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "province": {
+          "type": "string",
+          "enum": [
+            "Kinshasa", "Kongo-Central", "Kwango", "Kwilu", "Mai-Ndombe",
+            "Équateur", "Sud-Ubangi", "Nord-Ubangi", "Mongala", "Tshuapa",
+            "Bas-Uele", "Haut-Uele", "Ituri", "Tshopo", "Nord-Kivu",
+            "Sud-Kivu", "Maniema", "Sankuru", "Kasaï", "Kasaï-Central",
+            "Kasaï-Oriental", "Lomami", "Tanganyika", "Haut-Lomami",
+            "Lualaba", "Haut-Katanga"
+          ]
+        },
+        "quartier": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "amountFc": {
+          "type": "integer"
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["mpesa", "airtel", "orange"]
+        },
+        "phoneMasked": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 30
+        },
+        "status": {
+          "type": "string",
+          "enum": ["bloque", "termine_a_valider", "libere", "litige"]
+        },
+        "completedCaption": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "receiptRef": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 40
+        },
+        "rating": {
+          "type": "integer"
+        },
+        "reviewComment": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "issueReason": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "issueNote": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "clientUid", "clientName", "fundiId", "fundiOwnerUid", "fundiName", "taskTitle", "province", "quartier", "amountFc", "provider", "phoneMasked", "status", "completedCaption", "receiptRef", "createdAt", "updatedAt"]
+    },
+    "BookingMessage": {
+      "title": "BookingMessage",
+      "description": "Message privé lié à une réservation entre client et fundi.",
+      "type": "object",
+      "properties": {
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["senderUid", "text", "createdAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Avis public laissé par un voisin après une intervention.",
+      "type": "object",
+      "properties": {
+        "fundiId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bookingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "province": {
+          "type": "string",
+          "enum": [
+            "Kinshasa", "Kongo-Central", "Kwango", "Kwilu", "Mai-Ndombe",
+            "Équateur", "Sud-Ubangi", "Nord-Ubangi", "Mongala", "Tshuapa",
+            "Bas-Uele", "Haut-Uele", "Ituri", "Tshopo", "Nord-Kivu",
+            "Sud-Kivu", "Maniema", "Sankuru", "Kasaï", "Kasaï-Central",
+            "Kasaï-Oriental", "Lomami", "Tanganyika", "Haut-Lomami",
+            "Lualaba", "Haut-Katanga"
+          ]
+        },
+        "quartier": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "rating": {
+          "type": "integer"
+        },
+        "comment": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["fundiId", "bookingId", "authorUid", "authorName", "quartier", "rating", "comment", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {"$ref": "#/entities/UserProfile"},
+      "description": "Comptes privés (PII strictement isolée au propriétaire et à l'admin)."
+    },
+    "/public_fundis/{fundiId}": {
+      "schema": {"$ref": "#/entities/PublicFundi"},
+      "description": "Fiches publiques des travailleurs vérifiés (sans téléphone ni email)."
+    },
+    "/fundi_contacts/{fundiId}": {
+      "schema": {"$ref": "#/entities/FundiContact"},
+      "description": "Numéro de téléphone des travailleurs, lisible uniquement par les comptes vérifiés connectés."
+    },
+    "/bookings/{bookingId}": {
+      "schema": {"$ref": "#/entities/Booking"},
+      "description": "Transactions et suivis de travaux isolés entre le client concerné et le fundi concerné."
+    },
+    "/bookings/{bookingId}/messages/{messageId}": {
+      "schema": {"$ref": "#/entities/BookingMessage"},
+      "description": "Messages privés protégés par les participants de la réservation parente."
+    },
+    "/reviews/{reviewId}": {
+      "schema": {"$ref": "#/entities/Review"},
+      "description": "Avis publics vérifiés rattachés à une réservation existante."
+    }
+  }
+}

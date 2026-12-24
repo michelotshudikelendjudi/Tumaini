@@ -1,0 +1,408 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'michelotshudikelendjudi@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidProvince(p) {
+      return p is string && p in [
+        'Kinshasa', 'Kongo-Central', 'Kwango', 'Kwilu', 'Mai-Ndombe',
+        'Équateur', 'Sud-Ubangi', 'Nord-Ubangi', 'Mongala', 'Tshuapa',
+        'Bas-Uele', 'Haut-Uele', 'Ituri', 'Tshopo', 'Nord-Kivu',
+        'Sud-Kivu', 'Maniema', 'Sankuru', 'Kasaï', 'Kasaï-Central',
+        'Kasaï-Oriental', 'Lomami', 'Tanganyika', 'Haut-Lomami',
+        'Lualaba', 'Haut-Katanga'
+      ];
+    }
+
+    function isValidQuartier(q) {
+      return q is string && q.size() >= 1 && q.size() <= 60;
+    }
+
+    function isValidLanguage(l) {
+      return l is string && l in ['fr', 'ln', 'sw', 'lua', 'kg'];
+    }
+
+    function isValidServiceId(s) {
+      return s is string && s in ['electricite', 'plomberie', 'maconnerie', 'peinture', 'menage', 'jardinage', 'menuiserie', 'autres'];
+    }
+
+    function isValidDrcPhone(p) {
+      return p is string && p.size() >= 9 && p.size() <= 20 && p.matches('^\\+243 [89]\\d{2} \\d{3} \\d{3}$');
+    }
+
+    function isValidFavoriteList(favs) {
+      return favs is list && favs.size() <= 50 && (
+        favs.size() == 0 ||
+        (favs[0] is string && favs[0].size() <= 128 && favs[0].matches('^[a-zA-Z0-9_\\-]+$'))
+      );
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.role in ['client', 'fundi'] &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
+        data.firstName is string && data.firstName.size() >= 1 && data.firstName.size() <= 40 &&
+        isValidDrcPhone(data.phone) &&
+        (!('province' in data) || isValidProvince(data.province)) &&
+        isValidQuartier(data.quartier) &&
+        isValidLanguage(data.language) &&
+        isValidFavoriteList(data.favoriteFundis) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicFundi(data) {
+      return data.fundiId is string && data.fundiId.size() >= 1 && data.fundiId.size() <= 128 && data.fundiId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 && data.ownerUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.specialty is string && data.specialty.size() >= 2 && data.specialty.size() <= 60 &&
+        isValidServiceId(data.serviceId) &&
+        (!('province' in data) || isValidProvince(data.province)) &&
+        isValidQuartier(data.quartier) &&
+        data.yearsExp is int && data.yearsExp >= 0 && data.yearsExp <= 60 &&
+        data.availability in ['now', '30min'] &&
+        data.startingPriceFc is int && data.startingPriceFc >= 1000 && data.startingPriceFc <= 5000000 &&
+        data.bio is string && data.bio.size() >= 5 && data.bio.size() <= 400 &&
+        data.verifiedId is bool &&
+        data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+        data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 100000 &&
+        data.jobsCompleted is int && data.jobsCompleted >= 0 && data.jobsCompleted <= 100000 &&
+        data.avatarBg is string && data.avatarBg.size() == 7 && data.avatarBg.matches('^#[0-9A-Fa-f]{6}$') &&
+        data.initials is string && data.initials.size() >= 1 && data.initials.size() <= 3 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFundiContact(data) {
+      return data.fundiId is string && data.fundiId.size() >= 1 && data.fundiId.size() <= 128 && data.fundiId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 && data.ownerUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        isValidDrcPhone(data.phone) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data) {
+      return data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.clientUid is string && data.clientUid.size() >= 1 && data.clientUid.size() <= 128 && data.clientUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.clientName is string && data.clientName.size() >= 1 && data.clientName.size() <= 80 &&
+        data.fundiId is string && data.fundiId.size() >= 1 && data.fundiId.size() <= 128 && data.fundiId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.fundiOwnerUid is string && data.fundiOwnerUid.size() >= 1 && data.fundiOwnerUid.size() <= 128 && data.fundiOwnerUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.fundiName is string && data.fundiName.size() >= 1 && data.fundiName.size() <= 80 &&
+        data.taskTitle is string && data.taskTitle.size() >= 1 && data.taskTitle.size() <= 120 &&
+        (!('province' in data) || isValidProvince(data.province)) &&
+        isValidQuartier(data.quartier) &&
+        data.amountFc is int && data.amountFc >= 1000 && data.amountFc <= 5000000 &&
+        data.provider in ['mpesa', 'airtel', 'orange'] &&
+        data.phoneMasked is string && data.phoneMasked.size() >= 6 && data.phoneMasked.size() <= 30 &&
+        data.status in ['bloque', 'termine_a_valider', 'libere', 'litige'] &&
+        data.completedCaption is string && data.completedCaption.size() <= 120 &&
+        data.receiptRef is string && data.receiptRef.size() >= 4 && data.receiptRef.size() <= 40 &&
+        (!('rating' in data) || (data.rating is int && data.rating >= 1 && data.rating <= 5)) &&
+        (!('reviewComment' in data) || (data.reviewComment is string && data.reviewComment.size() <= 400)) &&
+        (!('issueReason' in data) || (data.issueReason is string && data.issueReason.size() <= 80)) &&
+        (!('issueNote' in data) || (data.issueNote is string && data.issueNote.size() <= 400)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data) {
+      return data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 && data.senderUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.fundiId is string && data.fundiId.size() >= 1 && data.fundiId.size() <= 128 && data.fundiId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.bookingId is string && data.bookingId.size() >= 1 && data.bookingId.size() <= 128 && data.bookingId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 && data.authorUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 50 &&
+        (!('province' in data) || isValidProvince(data.province)) &&
+        isValidQuartier(data.quartier) &&
+        data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+        data.comment is string && data.comment.size() >= 2 && data.comment.size() <= 400 &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection: Private User Accounts (PII Isolated) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isAdmin() || (isVerifiedUser() && request.auth.uid == userId));
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        isValidProvince(incoming().province) &&
+        incoming().keys().hasAll(['uid', 'role', 'fullName', 'firstName', 'phone', 'province', 'quartier', 'language', 'favoriteFundis', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'role', 'fullName', 'firstName', 'phone', 'province', 'quartier', 'language', 'favoriteFundis', 'createdAt', 'updatedAt']) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'fullName', 'firstName', 'phone', 'province', 'quartier', 'language', 'favoriteFundis', 'updatedAt'])
+          ) ||
+          (
+            request.auth.uid == userId &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'firstName', 'phone', 'province', 'quartier', 'language', 'favoriteFundis', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // --- Collection: Public Worker Directory (Zero Private PII) ---
+    match /public_fundis/{fundiId} {
+      allow get: if isValidId(fundiId);
+      allow list: if (
+        resource.data.verifiedId == true ||
+        isAdmin() ||
+        (isVerifiedUser() && resource.data.ownerUid == request.auth.uid)
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(fundiId) &&
+        isValidPublicFundi(incoming()) &&
+        isValidProvince(incoming().province) &&
+        incoming().keys().hasAll(['fundiId', 'ownerUid', 'name', 'specialty', 'serviceId', 'province', 'quartier', 'yearsExp', 'availability', 'startingPriceFc', 'bio', 'verifiedId', 'rating', 'reviewCount', 'jobsCompleted', 'avatarBg', 'initials', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['fundiId', 'ownerUid', 'name', 'specialty', 'serviceId', 'province', 'quartier', 'yearsExp', 'availability', 'startingPriceFc', 'bio', 'verifiedId', 'rating', 'reviewCount', 'jobsCompleted', 'avatarBg', 'initials', 'createdAt', 'updatedAt']) &&
+        incoming().fundiId == fundiId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            fundiId == request.auth.uid &&
+            incoming().verifiedId == false &&
+            incoming().rating == 0 &&
+            incoming().reviewCount == 0 &&
+            incoming().jobsCompleted == 0
+          )
+        );
+
+      allow update: if isVerifiedUser() &&
+        isValidId(fundiId) &&
+        isValidPublicFundi(incoming()) &&
+        incoming().fundiId == existing().fundiId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['verifiedId', 'rating', 'reviewCount', 'jobsCompleted', 'availability', 'updatedAt'])
+          ) ||
+          (
+            request.auth.uid == existing().ownerUid &&
+            incoming().verifiedId == existing().verifiedId &&
+            incoming().rating == existing().rating &&
+            incoming().reviewCount == existing().reviewCount &&
+            incoming().jobsCompleted == existing().jobsCompleted &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'specialty', 'serviceId', 'province', 'quartier', 'yearsExp', 'availability', 'startingPriceFc', 'bio', 'avatarBg', 'initials', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // --- Collection: Worker Contact Info (Auth-Gated Anti-Scraping) ---
+    match /fundi_contacts/{fundiId} {
+      allow get: if isValidId(fundiId) && isVerifiedUser();
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(fundiId) &&
+        isValidFundiContact(incoming()) &&
+        incoming().keys().hasAll(['fundiId', 'ownerUid', 'phone', 'updatedAt']) &&
+        incoming().keys().hasOnly(['fundiId', 'ownerUid', 'phone', 'updatedAt']) &&
+        incoming().fundiId == fundiId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || fundiId == request.auth.uid);
+
+      allow update: if isVerifiedUser() &&
+        isValidId(fundiId) &&
+        isValidFundiContact(incoming()) &&
+        incoming().fundiId == existing().fundiId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || request.auth.uid == existing().ownerUid) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'updatedAt']);
+
+      allow delete: if isAdmin();
+    }
+
+    // --- Collection: Bookings & Escrow Records ---
+    match /bookings/{bookingId} {
+      allow get: if isValidId(bookingId) && isVerifiedUser() && (
+        isAdmin() ||
+        existing().clientUid == request.auth.uid ||
+        existing().fundiOwnerUid == request.auth.uid
+      );
+
+      allow list: if isVerifiedUser() && (
+        isAdmin() ||
+        resource.data.clientUid == request.auth.uid ||
+        resource.data.fundiOwnerUid == request.auth.uid
+      );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(bookingId) &&
+        isValidBooking(incoming()) &&
+        isValidProvince(incoming().province) &&
+        incoming().keys().hasAll(['id', 'clientUid', 'clientName', 'fundiId', 'fundiOwnerUid', 'fundiName', 'taskTitle', 'province', 'quartier', 'amountFc', 'provider', 'phoneMasked', 'status', 'completedCaption', 'receiptRef', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['id', 'clientUid', 'clientName', 'fundiId', 'fundiOwnerUid', 'fundiName', 'taskTitle', 'province', 'quartier', 'amountFc', 'provider', 'phoneMasked', 'status', 'completedCaption', 'receiptRef', 'createdAt', 'updatedAt']) &&
+        incoming().id == bookingId &&
+        incoming().clientUid == request.auth.uid &&
+        incoming().status == 'bloque' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/public_fundis/$(incoming().fundiId)) &&
+        get(/databases/$(database)/documents/public_fundis/$(incoming().fundiId)).data.ownerUid == incoming().fundiOwnerUid;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(bookingId) &&
+        isValidBooking(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().clientUid == existing().clientUid &&
+        incoming().fundiId == existing().fundiId &&
+        incoming().fundiOwnerUid == existing().fundiOwnerUid &&
+        incoming().amountFc == existing().amountFc &&
+        incoming().provider == existing().provider &&
+        incoming().phoneMasked == existing().phoneMasked &&
+        incoming().receiptRef == existing().receiptRef &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Admin dispute/correction escape hatch
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'issueReason', 'issueNote', 'updatedAt'])
+          ) ||
+          // Action 1: Worker marks job completed ('bloque' -> 'termine_a_valider')
+          (
+            existing().status == 'bloque' &&
+            incoming().status == 'termine_a_valider' &&
+            request.auth.uid == existing().fundiOwnerUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completedCaption', 'updatedAt'])
+          ) ||
+          // Action 2: Client confirms & releases payment ('termine_a_valider' -> 'libere')
+          (
+            existing().status == 'termine_a_valider' &&
+            incoming().status == 'libere' &&
+            request.auth.uid == existing().clientUid &&
+            'rating' in incoming() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rating', 'reviewComment', 'updatedAt'])
+          ) ||
+          // Action 3: Client reports a problem (keeps funds blocked in 'litige')
+          (
+            existing().status in ['bloque', 'termine_a_valider'] &&
+            incoming().status == 'litige' &&
+            request.auth.uid == existing().clientUid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'issueReason', 'issueNote', 'updatedAt'])
+          )
+        );
+
+      // Immutable financial records
+      allow delete: if false;
+
+      // --- Subcollection: Booking Private Chat (Master Gate) ---
+      match /messages/{messageId} {
+        allow get: if isValidId(bookingId) && isValidId(messageId) && isVerifiedUser() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/bookings/$(bookingId)).data.clientUid == request.auth.uid ||
+          get(/databases/$(database)/documents/bookings/$(bookingId)).data.fundiOwnerUid == request.auth.uid
+        );
+
+        allow list: if isValidId(bookingId) && isVerifiedUser() && (
+          isAdmin() ||
+          get(/databases/$(database)/documents/bookings/$(bookingId)).data.clientUid == request.auth.uid ||
+          get(/databases/$(database)/documents/bookings/$(bookingId)).data.fundiOwnerUid == request.auth.uid
+        );
+
+        allow create: if isValidId(bookingId) && isValidId(messageId) && isVerifiedUser() &&
+          isValidMessage(incoming()) &&
+          incoming().keys().hasAll(['senderUid', 'text', 'createdAt']) &&
+          incoming().keys().hasOnly(['senderUid', 'text', 'createdAt']) &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/bookings/$(bookingId)) &&
+          (
+            get(/databases/$(database)/documents/bookings/$(bookingId)).data.clientUid == request.auth.uid ||
+            get(/databases/$(database)/documents/bookings/$(bookingId)).data.fundiOwnerUid == request.auth.uid
+          );
+
+        allow update, delete: if false;
+      }
+    }
+
+    // --- Collection: Verified Public Reviews ---
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if resource.data.fundiId is string && resource.data.rating is int;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(reviewId) &&
+        isValidReview(incoming()) &&
+        incoming().keys().hasAll(['fundiId', 'bookingId', 'authorUid', 'authorName', 'quartier', 'rating', 'comment', 'createdAt']) &&
+        incoming().keys().hasOnly(['fundiId', 'bookingId', 'authorUid', 'authorName', 'province', 'quartier', 'rating', 'comment', 'createdAt']) &&
+        incoming().authorUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/bookings/$(incoming().bookingId)) &&
+        get(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.clientUid == request.auth.uid &&
+        get(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.fundiId == incoming().fundiId &&
+        get(/databases/$(database)/documents/bookings/$(incoming().bookingId)).data.status in ['termine_a_valider', 'libere'];
+
+      allow update, delete: if isAdmin();
+    }
+
+    // --- Collection: Admin Registry (Read-only by self/admin, write disabled via client) ---
+    match /admins/{adminUid} {
+      allow get: if isVerifiedUser() && (request.auth.uid == adminUid || isAdmin());
+      allow list, write: if false;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "TUMAINI",
+  "description": "Application congolaise de services de proximité dans les 26 provinces de la RDC, disponible en français, lingala, swahili, tshiluba et kikongo. Trouvez un fundi vérifié et payez en sécurité par Mobile Money seulement quand le travail est fini.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
