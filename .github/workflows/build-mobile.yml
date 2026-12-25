@@ -1,5 +1,12 @@
 name: Build Mobile (Android APK & iOS)
 
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-build-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   workflow_dispatch:
   push:
@@ -10,17 +17,18 @@ jobs:
   android-apk:
     name: Build Android APK (Debug)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+      - name: Setup Node.js 24 (LTS)
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Setup Java 21 (Temurin)
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -47,8 +55,8 @@ jobs:
           VITE_FIREBASE_DATABASE_ID: ${{ secrets.VITE_FIREBASE_DATABASE_ID }}
         run: npm run build
 
-      - name: Install Capacitor 7 Android CLI & platform
-        run: npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+      - name: Install Capacitor 8 Android CLI & platform
+        run: npm install --no-save --legacy-peer-deps @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8
 
       - name: Initialize and sync Android project
         run: |
@@ -74,7 +82,7 @@ jobs:
           ./gradlew assembleDebug --no-daemon
 
       - name: Upload Android APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: TUMAINI-Android-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
@@ -83,14 +91,15 @@ jobs:
   ios-ipa:
     name: Build iOS Archive (Unsigned IPA)
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+      - name: Setup Node.js 24 (LTS)
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Install dependencies
         run: npm install --legacy-peer-deps --no-audit --no-fund
@@ -114,8 +123,8 @@ jobs:
           VITE_FIREBASE_DATABASE_ID: ${{ secrets.VITE_FIREBASE_DATABASE_ID }}
         run: npm run build
 
-      - name: Install Capacitor 7 iOS CLI & platform
-        run: npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7
+      - name: Install Capacitor 8 iOS CLI & platform
+        run: npm install --no-save --legacy-peer-deps @capacitor/core@8 @capacitor/cli@8 @capacitor/ios@8
 
       - name: Initialize and sync iOS project
         run: |
@@ -125,11 +134,11 @@ jobs:
           fi
           npx cap sync ios
 
-      - name: Copy TUMAINI AppIcon to iOS
+      - name: Copy TUMAINI AppIcon (1024x1024) to iOS
         run: |
           ICON_DIR="ios/App/App/Assets.xcassets/AppIcon.appiconset"
           mkdir -p "${ICON_DIR}"
-          cp public/pwa-maskable-512x512.png "${ICON_DIR}/AppIcon-512@2x.png"
+          sips -z 1024 1024 public/pwa-maskable-512x512.png --out "${ICON_DIR}/AppIcon-512@2x.png"
 
       - name: Build iOS archive (unsigned)
         run: |
@@ -160,7 +169,7 @@ jobs:
           cd build/ipa && zip -r ../TUMAINI-unsigned.ipa Payload
 
       - name: Upload iOS IPA artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: TUMAINI-iOS-Archive
           path: build/TUMAINI-unsigned.ipa

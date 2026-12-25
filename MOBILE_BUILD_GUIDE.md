@@ -27,12 +27,12 @@ Le projet contient la configuration **Capacitor** (`capacitor.config.json`) et l
 ---
 
 ## 3. Compiler localement sur votre ordinateur
-Prérequis : Node.js 20+, **Android Studio** (Android), **Xcode sur macOS** (iOS).
+Prérequis : Node.js 24 (LTS), **Android Studio** (Android), **Xcode sur macOS** (iOS).
 
 ```bash
 npm install --legacy-peer-deps --no-audit --no-fund
 npm run build
-npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/ios@7
+npm install --no-save --legacy-peer-deps @capacitor/core@8 @capacitor/cli@8 @capacitor/android@8 @capacitor/ios@8
 
 # Android (APK)
 npx cap add android
