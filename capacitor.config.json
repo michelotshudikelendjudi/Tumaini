@@ -1,0 +1,17 @@
+{
+  "appId": "cd.tumaini.app",
+  "appName": "TUMAINI",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#F4F7F5"
+  },
+  "ios": {
+    "contentInset": "always",
+    "backgroundColor": "#F4F7F5"
+  }
+}

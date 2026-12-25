@@ -15,7 +15,7 @@ L'application TUMAINI intègre désormais le mode **PWA (Progressive Web App)** 
 ---
 
 ## 2. Générer l'APK Android et le paquet iOS (.ipa) via GitHub
-Le projet contient la configuration **Capacitor** (`capacitor.config.ts`) et le workflow automatique **`.github/workflows/build-mobile.yml`**.
+Le projet contient la configuration **Capacitor** (`capacitor.config.json`) et le workflow automatique **`.github/workflows/build-mobile.yml`**.
 
 1. Cliquez sur **GitHub** pour synchroniser ce projet vers votre dépôt GitHub.
 2. Sur GitHub, ouvrez l'onglet **Actions** → **Build Mobile (Android APK & iOS)**.
