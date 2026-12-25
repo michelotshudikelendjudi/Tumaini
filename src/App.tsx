@@ -41,6 +41,7 @@ import {
   fetchPublicFundis,
   fetchRefundedBookingsForAdmin,
   fetchUserDoc,
+  isFirebaseConfigured,
   saveWorkerProfile,
   sendPasswordReset,
   signInWithEmailPassword,
@@ -257,6 +258,13 @@ function TumainiApp() {
 
   // Auth readiness gate
   useEffect(() => {
+    if (!isFirebaseConfigured || !auth) {
+      setCloudUser(null);
+      setCloudBookings(null);
+      setAdminRefundedBookings([]);
+      setAuthReady(true);
+      return;
+    }
     const unsub = onAuthStateChanged(auth, async (user) => {
       setAuthUser(user);
       if (!user) {

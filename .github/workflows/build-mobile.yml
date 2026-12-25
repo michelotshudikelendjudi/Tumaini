@@ -14,23 +14,26 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
-      - name: Setup Java 17 (Temurin)
+      - name: Setup Java 21 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Install dependencies
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: Check Firebase Secrets
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install --no-audit --no-fund
+          if [ -z "$VITE_FIREBASE_API_KEY" ]; then
+            echo "::warning::VITE_FIREBASE_API_KEY secret is empty. The APK will build in offline/preview mode until the 7 VITE_FIREBASE_* GitHub Secrets are configured."
           fi
 
       - name: Build web app (Vite + PWA)
@@ -44,8 +47,8 @@ jobs:
           VITE_FIREBASE_DATABASE_ID: ${{ secrets.VITE_FIREBASE_DATABASE_ID }}
         run: npm run build
 
-      - name: Install Capacitor Android CLI & platform
-        run: npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+      - name: Install Capacitor 7 Android CLI & platform
+        run: npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
 
       - name: Initialize and sync Android project
         run: |
@@ -67,7 +70,7 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
@@ -83,17 +86,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Install dependencies
+        run: npm install --legacy-peer-deps --no-audit --no-fund
+
+      - name: Check Firebase Secrets
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
         run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install --no-audit --no-fund
+          if [ -z "$VITE_FIREBASE_API_KEY" ]; then
+            echo "::warning::VITE_FIREBASE_API_KEY secret is empty. The iOS archive will build in offline/preview mode until the 7 VITE_FIREBASE_* GitHub Secrets are configured."
           fi
 
       - name: Build web app (Vite + PWA)
@@ -107,8 +113,8 @@ jobs:
           VITE_FIREBASE_DATABASE_ID: ${{ secrets.VITE_FIREBASE_DATABASE_ID }}
         run: npm run build
 
-      - name: Install Capacitor iOS CLI & platform
-        run: npm install --no-save @capacitor/core @capacitor/cli @capacitor/ios
+      - name: Install Capacitor 7 iOS CLI & platform
+        run: npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/ios@7
 
       - name: Initialize and sync iOS project
         run: |
@@ -125,14 +131,25 @@ jobs:
 
       - name: Build iOS archive (unsigned)
         run: |
-          xcodebuild \
-            -workspace ios/App/App.xcworkspace \
-            -scheme App \
-            -configuration Release \
-            -sdk iphoneos \
-            -archivePath build/TUMAINI.xcarchive \
-            archive \
-            CODE_SIGNING_ALLOWED=NO
+          if [ -d "ios/App/App.xcworkspace" ]; then
+            xcodebuild \
+              -workspace ios/App/App.xcworkspace \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -archivePath build/TUMAINI.xcarchive \
+              archive \
+              CODE_SIGNING_ALLOWED=NO
+          else
+            xcodebuild \
+              -project ios/App/App.xcodeproj \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -archivePath build/TUMAINI.xcarchive \
+              archive \
+              CODE_SIGNING_ALLOWED=NO
+          fi
 
       - name: Package unsigned IPA
         run: |

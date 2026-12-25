@@ -56,9 +56,17 @@ import {
 export const ADMIN_EMAIL = 'michelotshudikelendjudi@gmail.com';
 
 const firebaseConfig = __TUMAINI_FIREBASE_CONFIG__;
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
+export const isFirebaseConfigured = Boolean(
+  firebaseConfig?.apiKey &&
+    firebaseConfig?.projectId &&
+    firebaseConfig?.firestoreDatabaseId,
+);
+
+const app = isFirebaseConfigured ? initializeApp(firebaseConfig) : null;
+export const db = (
+  app ? getFirestore(app, firebaseConfig.firestoreDatabaseId) : null
+) as ReturnType<typeof getFirestore>;
+export const auth = (app ? getAuth(app) : null) as ReturnType<typeof getAuth>;
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({prompt: 'select_account'});
 
@@ -115,6 +123,7 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<void> {
+  if (!isFirebaseConfigured || !db) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -164,8 +173,17 @@ export function hasPasswordProvider(user: FirebaseUser | null): boolean {
   return user.providerData.some((p) => p.providerId === 'password');
 }
 
+function requireAuth() {
+  if (!isFirebaseConfigured || !auth) {
+    throw new Error(
+      'La connexion au compte nécessite la configuration Firebase (VITE_FIREBASE_* dans les secrets GitHub).',
+    );
+  }
+  return auth;
+}
+
 export async function signInWithGoogle() {
-  return signInWithPopup(auth, googleProvider);
+  return signInWithPopup(requireAuth(), googleProvider);
 }
 
 export async function signUpWithEmailPassword(email: string, password: string) {
@@ -176,7 +194,7 @@ export async function signUpWithEmailPassword(email: string, password: string) {
   if (password.length < 8) {
     throw new Error('Choisissez un mot de passe d’au moins 8 caractères.');
   }
-  const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+  const cred = await createUserWithEmailAndPassword(requireAuth(), cleanEmail, password);
   await sendEmailVerification(cred.user);
   return cred.user;
 }
@@ -189,7 +207,7 @@ export async function signInWithEmailPassword(email: string, password: string) {
   if (!password) {
     throw new Error('Entrez votre mot de passe.');
   }
-  const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+  const cred = await signInWithEmailAndPassword(requireAuth(), cleanEmail, password);
   return cred.user;
 }
 
@@ -198,16 +216,17 @@ export async function sendPasswordReset(email: string): Promise<void> {
   if (!isValidEmail(cleanEmail)) {
     throw new Error('Entrez une adresse e-mail valide pour recevoir le lien.');
   }
-  await sendPasswordResetEmail(auth, cleanEmail);
+  await sendPasswordResetEmail(requireAuth(), cleanEmail);
 }
 
 export async function resendVerificationEmail(): Promise<void> {
-  const user = auth.currentUser;
+  const user = requireAuth().currentUser;
   if (!user) throw new Error('Vous devez être connecté.');
   await sendEmailVerification(user);
 }
 
 export async function reloadCurrentUser(): Promise<FirebaseUser | null> {
+  if (!isFirebaseConfigured || !auth) return null;
   const user = auth.currentUser;
   if (!user) return null;
   await reload(user);
@@ -545,6 +564,7 @@ function mapFundiDoc(id: string, data: Record<string, unknown>): CloudFundiDoc {
 }
 
 export async function fetchPublicFundis(): Promise<CloudFundiDoc[]> {
+  if (!isFirebaseConfigured || !db) return [];
   const path = 'public_fundis';
   try {
     const q = query(
@@ -582,6 +602,7 @@ export async function fetchAllFundisForAdmin(): Promise<CloudFundiDoc[]> {
 }
 
 export async function fetchPublicFundiById(fundiId: string): Promise<CloudFundiDoc | null> {
+  if (!isFirebaseConfigured || !db) return null;
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(fundiId)) return null;
   const path = `public_fundis/${fundiId}`;
   try {

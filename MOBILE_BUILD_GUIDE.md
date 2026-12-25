@@ -30,9 +30,9 @@ Le projet contient la configuration **Capacitor** (`capacitor.config.ts`) et le 
 Prérequis : Node.js 20+, **Android Studio** (Android), **Xcode sur macOS** (iOS).
 
 ```bash
-npm install --no-audit --no-fund
+npm install --legacy-peer-deps --no-audit --no-fund
 npm run build
-npm install --no-save @capacitor/core @capacitor/cli @capacitor/android @capacitor/ios
+npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/ios@7
 
 # Android (APK)
 npx cap add android
