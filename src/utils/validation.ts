@@ -14,6 +14,8 @@ const VALID_PROVIDERS: ReadonlySet<string> = new Set<PaymentProvider>([
   'mpesa',
   'airtel',
   'orange',
+  'afrimoney',
+  'illicocash',
 ]);
 
 const VALID_STATUSES: ReadonlySet<string> = new Set<BookingStatus>([
@@ -21,6 +23,7 @@ const VALID_STATUSES: ReadonlySet<string> = new Set<BookingStatus>([
   'termine_a_valider',
   'libere',
   'litige',
+  'rembourse',
 ]);
 
 const VALID_PROVINCES: ReadonlySet<string> = new Set<Province>(PROVINCE_NAMES);
@@ -103,6 +106,36 @@ export function buildSafeTelHref(raw: string): string | null {
 }
 
 /**
+ * Validates standard email format safely without catastrophic regex backtracking.
+ */
+export function isValidEmail(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 120) return false;
+  return /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/.test(trimmed);
+}
+
+/**
+ * Builds a strictly validated WhatsApp click-to-chat URL for DRC / international phone numbers.
+ */
+export function buildSafeWhatsAppHref(raw: string, text?: string): string | null {
+  const check = validateDrcPhone(raw);
+  if (!check.valid) return null;
+  const digits = check.normalized.replace(/\D/g, '');
+  const base = `https://wa.me/${digits}`;
+  if (!text) return base;
+  return `${base}?text=${encodeURIComponent(sanitizeText(text, 200))}`;
+}
+
+/**
+ * Builds a strictly validated mailto: href value.
+ */
+export function buildSafeMailtoHref(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!isValidEmail(trimmed)) return null;
+  return `mailto:${trimmed}`;
+}
+
+/**
  * Allows only local relative asset paths or https URLs for images.
  */
 export function isSafeImageUrl(url: unknown): url is string {
@@ -114,6 +147,21 @@ export function isSafeImageUrl(url: unknown): url is string {
   } catch {
     return false;
   }
+}
+
+/**
+ * Computes TUMAINI's 1% retained fee and 99% refunded amount on mutual-agreement escrow refunds.
+ */
+export function computeRefundBreakdown(amountFc: number): {
+  platformFeeFc: number;
+  refundAmountFc: number;
+} {
+  const safeAmount = Math.max(0, Math.round(amountFc));
+  const platformFeeFc = Math.floor((safeAmount + 50) / 100);
+  return {
+    platformFeeFc,
+    refundAmountFc: safeAmount - platformFeeFc,
+  };
 }
 
 /**
@@ -223,6 +271,26 @@ export function validateStoredBookings(raw: unknown, fallback: Booking[]): Booki
       issueNote:
         typeof obj.issueNote === 'string'
           ? sanitizeMultilineText(obj.issueNote, 400)
+          : undefined,
+      clientRefundAgreed:
+        typeof obj.clientRefundAgreed === 'boolean'
+          ? obj.clientRefundAgreed
+          : undefined,
+      fundiRefundAgreed:
+        typeof obj.fundiRefundAgreed === 'boolean'
+          ? obj.fundiRefundAgreed
+          : undefined,
+      fundiProofNote:
+        typeof obj.fundiProofNote === 'string'
+          ? sanitizeMultilineText(obj.fundiProofNote, 400)
+          : undefined,
+      platformFeeFc:
+        typeof obj.platformFeeFc === 'number' && Number.isFinite(obj.platformFeeFc) && obj.platformFeeFc >= 0
+          ? Math.round(obj.platformFeeFc)
+          : undefined,
+      refundAmountFc:
+        typeof obj.refundAmountFc === 'number' && Number.isFinite(obj.refundAmountFc) && obj.refundAmountFc >= 0
+          ? Math.round(obj.refundAmountFc)
           : undefined,
       receiptRef: sanitizeText(obj.receiptRef, 40) || 'TMN-REF',
     });

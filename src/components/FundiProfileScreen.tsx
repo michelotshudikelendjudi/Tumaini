@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {
   ArrowLeft,
   BadgeCheck,
@@ -6,7 +6,10 @@ import {
   Check,
   Heart,
   IdCard,
+  Lock,
+  Mail,
   MapPin,
+  MessageCircle,
   MessageSquare,
   Phone,
   Send,
@@ -16,7 +19,13 @@ import {
   X,
 } from 'lucide-react';
 import {formatDistance, formatFc, formatRating} from '../data/tumainiData';
-import {buildSafeTelHref, maskPhoneNumber} from '../utils/validation';
+import {fetchFundiContactDetails, type CloudFundiContactDoc} from '../lib/firebase';
+import {
+  buildSafeMailtoHref,
+  buildSafeTelHref,
+  buildSafeWhatsAppHref,
+  maskPhoneNumber,
+} from '../utils/validation';
 import type {
   ChatMessage,
   Fundi,
@@ -56,24 +65,58 @@ export function FundiProfileScreen({
   const [chatInput, setChatInput] = useState('');
   const [sharedNotice, setSharedNotice] = useState(false);
   const [copiedPhone, setCopiedPhone] = useState(false);
-  const safeTelHref = buildSafeTelHref(fundi.phone);
+  const [liveContact, setLiveContact] = useState<CloudFundiContactDoc | null>(null);
+  const [loadingContact, setLoadingContact] = useState(false);
+
+  useEffect(() => {
+    setLiveContact(null);
+    setRevealPhone(false);
+    if (!fundi.isCloudProfile) return;
+    let active = true;
+    setLoadingContact(true);
+    fetchFundiContactDetails(fundi.id)
+      .then((details) => {
+        if (active) setLiveContact(details);
+      })
+      .finally(() => {
+        if (active) setLoadingContact(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [fundi.id, fundi.isCloudProfile]);
+
+  const effectivePhone = liveContact?.phone || (!fundi.isCloudProfile ? fundi.phone : '');
+  const effectiveWhatsapp =
+    liveContact?.whatsapp || fundi.whatsapp || effectivePhone;
+  const effectiveEmail = liveContact?.publicEmail || fundi.publicEmail || '';
+  const contactBlocked =
+    Boolean(fundi.isCloudProfile) && !loadingContact && !liveContact;
+
+  const safeTelHref = effectivePhone ? buildSafeTelHref(effectivePhone) : null;
+  const safeWhatsAppHref = effectiveWhatsapp
+    ? buildSafeWhatsAppHref(
+        effectiveWhatsapp,
+        `Bonjour ${fundi.name}, je vous contacte depuis TUMAINI (${fundi.province}).`,
+      )
+    : null;
+  const safeMailtoHref = effectiveEmail ? buildSafeMailtoHref(effectiveEmail) : null;
 
   const allReviews = [...extraReviews, ...fundi.reviews];
   const selectedPkg = fundi.packages.find((p) => p.id === selectedPkgId) ?? fundi.packages[0];
 
   function handleShare() {
+    const shareUrl = `${window.location.origin}/?fundi=${encodeURIComponent(fundi.id)}`;
     if (navigator.clipboard) {
-      void navigator.clipboard.writeText(
-        `${fundi.name} — ${fundi.specialty} vérifié sur TUMAINI ${fundi.province} (${fundi.phone})`,
-      );
+      void navigator.clipboard.writeText(shareUrl);
     }
     setSharedNotice(true);
     window.setTimeout(() => setSharedNotice(false), 2400);
   }
 
   function handleCopyPhone() {
-    if (navigator.clipboard) {
-      void navigator.clipboard.writeText(fundi.phone);
+    if (effectivePhone && navigator.clipboard) {
+      void navigator.clipboard.writeText(effectivePhone);
     }
     setCopiedPhone(true);
     window.setTimeout(() => setCopiedPhone(false), 2000);
@@ -141,7 +184,7 @@ export function FundiProfileScreen({
 
             {sharedNotice && (
               <div className="absolute right-3 bottom-3 rounded-xl bg-[#10243E]/90 px-3 py-1.5 text-xs font-semibold text-white">
-                Contact copié
+                Lien du profil copié
               </div>
             )}
           </div>
@@ -209,6 +252,10 @@ export function FundiProfileScreen({
               <span className="inline-flex items-center gap-1.5 tabular-nums">
                 <Briefcase size={15} className="text-[#E59B00]" />
                 {fundi.jobsCompleted} travaux
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-slate-500">
+                <Lock size={14} className="text-[#0B7A3E]" />
+                Profil en lecture seule
               </span>
             </div>
 
@@ -504,43 +551,86 @@ export function FundiProfileScreen({
               </button>
             </div>
 
-            <div className="mt-5 rounded-2xl bg-[#F4F7F5] p-4 text-center">
-              <p className="text-xs font-semibold text-slate-500">Numéro vérifié</p>
-              <p className="mt-1 font-display text-2xl font-extrabold text-[#10243E] tabular-nums">
-                {revealPhone ? fundi.phone : maskPhoneNumber(fundi.phone)}
-              </p>
-              {!revealPhone && (
-                <button
-                  type="button"
-                  onClick={() => setRevealPhone(true)}
-                  className="mt-2 text-xs font-bold text-[#0B7A3E] underline-offset-2 hover:underline"
-                >
-                  Afficher le numéro complet
-                </button>
-              )}
-            </div>
+            <div className="mt-5 space-y-3">
+              {loadingContact ? (
+                <div className="rounded-2xl bg-[#F4F7F5] p-5 text-center text-sm font-medium text-slate-600">
+                  Chargement des coordonnées...
+                </div>
+              ) : contactBlocked ? (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-center text-xs leading-relaxed text-amber-900">
+                  Ce travailleur a choisi de réserver ses coordonnées directes aux comptes connectés et vérifiés. Connectez-vous dans l’onglet <strong>Profil</strong> ou envoyez-lui un message.
+                </div>
+              ) : (
+                <>
+                  {effectivePhone && (
+                    <div className="rounded-2xl bg-[#F4F7F5] p-4 text-center">
+                      <p className="text-xs font-semibold text-slate-500">
+                        Téléphone de contact (lecture seule)
+                      </p>
+                      <p className="mt-1 font-display text-2xl font-extrabold text-[#10243E] tabular-nums">
+                        {revealPhone ? effectivePhone : maskPhoneNumber(effectivePhone)}
+                      </p>
+                      {!revealPhone && (
+                        <button
+                          type="button"
+                          onClick={() => setRevealPhone(true)}
+                          className="mt-2 text-xs font-bold text-[#0B7A3E] underline-offset-2 hover:underline"
+                        >
+                          Afficher le numéro complet
+                        </button>
+                      )}
+                    </div>
+                  )}
 
-            <div className="mt-4 grid grid-cols-1 gap-2.5">
-              {safeTelHref && (
-                <a
-                  href={safeTelHref}
-                  className="flex min-h-[50px] items-center justify-center gap-2 rounded-2xl bg-[#0B7A3E] text-sm font-bold text-white transition hover:bg-[#096432]"
-                >
-                  <Phone size={18} />
-                  Appeler maintenant
-                </a>
+                  <div className="grid grid-cols-1 gap-2.5">
+                    {safeTelHref && (
+                      <a
+                        href={safeTelHref}
+                        className="flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#0B7A3E] text-sm font-bold text-white transition hover:bg-[#096432]"
+                      >
+                        <Phone size={18} />
+                        Appeler maintenant
+                      </a>
+                    )}
+                    {safeWhatsAppHref && (
+                      <a
+                        href={safeWhatsAppHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-[#16A34A] text-sm font-bold text-white transition hover:bg-[#15803D]"
+                      >
+                        <MessageCircle size={18} />
+                        Contacter sur WhatsApp
+                      </a>
+                    )}
+                    {safeMailtoHref && (
+                      <a
+                        href={safeMailtoHref}
+                        className="flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border border-[#10243E]/15 bg-[#F4F7F5] px-3 text-sm font-bold text-[#10243E] transition hover:bg-slate-200/70"
+                      >
+                        <Mail size={17} />
+                        <span className="truncate">{effectiveEmail}</span>
+                      </a>
+                    )}
+                    {effectivePhone && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRevealPhone(true);
+                          handleCopyPhone();
+                        }}
+                        className="flex min-h-[44px] items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white text-sm font-bold text-[#10243E] transition hover:bg-slate-50"
+                      >
+                        {copiedPhone ? <Check size={17} className="text-[#0B7A3E]" /> : null}
+                        {copiedPhone ? 'Numéro copié' : 'Copier le numéro'}
+                      </button>
+                    )}
+                  </div>
+                </>
               )}
-              <button
-                type="button"
-                onClick={() => {
-                  setRevealPhone(true);
-                  handleCopyPhone();
-                }}
-                className="flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white text-sm font-bold text-[#10243E] transition hover:bg-slate-50"
-              >
-                {copiedPhone ? <Check size={17} className="text-[#0B7A3E]" /> : null}
-                {copiedPhone ? 'Numéro copié' : 'Copier le numéro'}
-              </button>
+              <p className="text-center text-[11px] text-slate-500">
+                Coordonnées fournies par le titulaire du compte · aucun visiteur ne peut modifier ce profil.
+              </p>
             </div>
           </div>
         </div>

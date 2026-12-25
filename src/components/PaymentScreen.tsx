@@ -16,7 +16,7 @@ import {
   getProviderById,
 } from '../data/tumainiData';
 import {t} from '../i18n/translations';
-import {sanitizeText, validateDrcPhone} from '../utils/validation';
+import {computeRefundBreakdown, sanitizeText, validateDrcPhone} from '../utils/validation';
 import type {
   AppLanguage,
   Fundi,
@@ -71,6 +71,7 @@ export function PaymentScreen({
 
   const activeProvider = getProviderById(provider);
   const provinceInfo = getProvinceInfo(province);
+  const refundExample = computeRefundBreakdown(amountFc);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -208,7 +209,7 @@ export function PaymentScreen({
                     htmlFor="pay-quartier"
                     className="text-xs font-semibold text-slate-500"
                   >
-                    Commune / Quartier
+                    Territoire / Commune / Quartier
                   </label>
                   <input
                     id="pay-quartier"
@@ -271,6 +272,15 @@ export function PaymentScreen({
                 <span className="-mt-1 text-[10px] text-slate-500">(après accord)</span>
               </div>
             </div>
+
+            <div className="mt-4 rounded-2xl border border-[#FFB800]/35 bg-white/80 p-3 text-left text-xs leading-relaxed text-slate-700">
+              <p className="font-bold text-[#10243E]">
+                Condition de remboursement sécurisé (frais 1 %)
+              </p>
+              <p className="mt-0.5">
+                Si le travail n’est pas terminé comme convenu, un remboursement demande l’<strong>accord des deux parties</strong> (le fundi peut fournir une preuve en cas de contestation). En cas de remboursement, TUMAINI retient automatiquement <strong>1 %</strong> de frais de sécurité (<span className="tabular-nums font-semibold">{formatFc(refundExample.platformFeeFc)}</span> sur <span className="tabular-nums font-semibold">{formatFc(amountFc)}</span>) et vous rembourse <strong className="tabular-nums">{formatFc(refundExample.refundAmountFc)}</strong>.
+              </p>
+            </div>
           </section>
         </div>
 
@@ -278,10 +288,10 @@ export function PaymentScreen({
         <section className="space-y-4 rounded-3xl border border-slate-200/80 bg-white p-5 shadow-xs lg:col-span-6">
           <div>
             <h2 className="font-display text-base font-extrabold text-[#10243E]">
-              Payer avec Mobile Money
+              Payer avec Mobile Money / Wallet
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Choisissez votre opérateur en RDC
+              Choisissez votre opérateur en RDC (5 options)
             </p>
           </div>
 
@@ -374,7 +384,7 @@ export function PaymentScreen({
           </button>
 
           <p className="text-center text-xs font-medium text-slate-500">
-            Mode aperçu : aucun vrai débit bancaire tant que les passerelles officielles Mobile Money (M-Pesa, Airtel Money, Orange Money) ne sont pas connectées côté serveur.
+            Mode aperçu : aucun vrai débit tant que les passerelles officielles (M-Pesa, Airtel Money, Orange Money, Afrimoney, IllicoCash) ne sont pas connectées côté serveur.
           </p>
         </section>
       </div>

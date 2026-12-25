@@ -50,9 +50,19 @@ export type ScreenId =
   | 'requests'
   | 'account';
 
-export type PaymentProvider = 'mpesa' | 'airtel' | 'orange';
+export type PaymentProvider =
+  | 'mpesa'
+  | 'airtel'
+  | 'orange'
+  | 'afrimoney'
+  | 'illicocash';
 
-export type BookingStatus = 'bloque' | 'termine_a_valider' | 'libere' | 'litige';
+export type BookingStatus =
+  | 'bloque'
+  | 'termine_a_valider'
+  | 'libere'
+  | 'litige'
+  | 'rembourse';
 
 export interface ServiceItem {
   id: ServiceId;
@@ -110,6 +120,10 @@ export interface Fundi {
   availabilityLabel: string;
   startingPriceFc: number;
   phone: string;
+  whatsapp?: string;
+  publicEmail?: string;
+  allowPublicContact?: boolean;
+  isCloudProfile?: boolean;
   photo?: string;
   coverPhoto?: string;
   avatarBg: string;
@@ -141,6 +155,11 @@ export interface Booking {
   reviewComment?: string;
   issueReason?: string;
   issueNote?: string;
+  clientRefundAgreed?: boolean;
+  fundiRefundAgreed?: boolean;
+  fundiProofNote?: string;
+  platformFeeFc?: number;
+  refundAmountFc?: number;
   receiptRef: string;
 }
 

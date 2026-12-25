@@ -111,6 +111,9 @@ service cloud.firestore {
       return data.fundiId is string && data.fundiId.size() >= 1 && data.fundiId.size() <= 128 && data.fundiId.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 && data.ownerUid.matches('^[a-zA-Z0-9_\\-]+$') &&
         isValidDrcPhone(data.phone) &&
+        (!('whatsapp' in data) || (data.whatsapp is string && data.whatsapp.size() <= 20 && (data.whatsapp == '' || isValidDrcPhone(data.whatsapp)))) &&
+        (!('publicEmail' in data) || (data.publicEmail is string && data.publicEmail.size() <= 120 && (data.publicEmail == '' || data.publicEmail.matches('^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$')))) &&
+        (!('allowPublicContact' in data) || data.allowPublicContact is bool) &&
         data.updatedAt is timestamp;
     }
 
@@ -125,15 +128,20 @@ service cloud.firestore {
         (!('province' in data) || isValidProvince(data.province)) &&
         isValidQuartier(data.quartier) &&
         data.amountFc is int && data.amountFc >= 1000 && data.amountFc <= 5000000 &&
-        data.provider in ['mpesa', 'airtel', 'orange'] &&
+        data.provider in ['mpesa', 'airtel', 'orange', 'afrimoney', 'illicocash'] &&
         data.phoneMasked is string && data.phoneMasked.size() >= 6 && data.phoneMasked.size() <= 30 &&
-        data.status in ['bloque', 'termine_a_valider', 'libere', 'litige'] &&
+        data.status in ['bloque', 'termine_a_valider', 'libere', 'litige', 'rembourse'] &&
         data.completedCaption is string && data.completedCaption.size() <= 120 &&
         data.receiptRef is string && data.receiptRef.size() >= 4 && data.receiptRef.size() <= 40 &&
         (!('rating' in data) || (data.rating is int && data.rating >= 1 && data.rating <= 5)) &&
         (!('reviewComment' in data) || (data.reviewComment is string && data.reviewComment.size() <= 400)) &&
         (!('issueReason' in data) || (data.issueReason is string && data.issueReason.size() <= 80)) &&
         (!('issueNote' in data) || (data.issueNote is string && data.issueNote.size() <= 400)) &&
+        (!('clientRefundAgreed' in data) || data.clientRefundAgreed is bool) &&
+        (!('fundiRefundAgreed' in data) || data.fundiRefundAgreed is bool) &&
+        (!('fundiProofNote' in data) || (data.fundiProofNote is string && data.fundiProofNote.size() <= 400)) &&
+        (!('platformFeeFc' in data) || (data.platformFeeFc is int && data.platformFeeFc >= 0 && data.platformFeeFc <= data.amountFc)) &&
+        (!('refundAmountFc' in data) || (data.refundAmountFc is int && data.refundAmountFc >= 0 && data.refundAmountFc <= data.amountFc)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -248,16 +256,20 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // --- Collection: Worker Contact Info (Auth-Gated Anti-Scraping) ---
+    // --- Collection: Worker Contact Info (Read-Only for Visitors, Anti-Scraping) ---
     match /fundi_contacts/{fundiId} {
-      allow get: if isValidId(fundiId) && isVerifiedUser();
+      allow get: if isValidId(fundiId) && (
+        isAdmin() ||
+        (isVerifiedUser() && resource.data.ownerUid == request.auth.uid) ||
+        resource.data.allowPublicContact == true
+      );
       allow list: if isAdmin();
 
       allow create: if isVerifiedUser() &&
         isValidId(fundiId) &&
         isValidFundiContact(incoming()) &&
         incoming().keys().hasAll(['fundiId', 'ownerUid', 'phone', 'updatedAt']) &&
-        incoming().keys().hasOnly(['fundiId', 'ownerUid', 'phone', 'updatedAt']) &&
+        incoming().keys().hasOnly(['fundiId', 'ownerUid', 'phone', 'whatsapp', 'publicEmail', 'allowPublicContact', 'updatedAt']) &&
         incoming().fundiId == fundiId &&
         incoming().ownerUid == request.auth.uid &&
         incoming().updatedAt == request.time &&
@@ -270,7 +282,7 @@ service cloud.firestore {
         incoming().ownerUid == existing().ownerUid &&
         incoming().updatedAt == request.time &&
         (isAdmin() || request.auth.uid == existing().ownerUid) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'whatsapp', 'publicEmail', 'allowPublicContact', 'updatedAt']);
 
       allow delete: if isAdmin();
     }
@@ -317,10 +329,19 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Admin dispute/correction escape hatch
+          // Admin dispute/correction/refund arbitration (enforcing exact 1% fee on refunds)
           (
             isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'issueReason', 'issueNote', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'issueReason', 'issueNote', 'clientRefundAgreed', 'fundiRefundAgreed', 'fundiProofNote', 'platformFeeFc', 'refundAmountFc', 'updatedAt']) &&
+            (
+              incoming().status != 'rembourse' ||
+              (
+                'platformFeeFc' in incoming() &&
+                'refundAmountFc' in incoming() &&
+                incoming().platformFeeFc == int((existing().amountFc + 50) / 100) &&
+                incoming().refundAmountFc == existing().amountFc - incoming().platformFeeFc
+              )
+            )
           ) ||
           // Action 1: Worker marks job completed ('bloque' -> 'termine_a_valider')
           (
@@ -337,12 +358,36 @@ service cloud.firestore {
             'rating' in incoming() &&
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rating', 'reviewComment', 'updatedAt'])
           ) ||
-          // Action 3: Client reports a problem (keeps funds blocked in 'litige')
+          // Action 3: Client reports a problem & requests refund (keeps funds blocked in 'litige')
           (
             existing().status in ['bloque', 'termine_a_valider'] &&
             incoming().status == 'litige' &&
             request.auth.uid == existing().clientUid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'issueReason', 'issueNote', 'updatedAt'])
+            incoming().clientRefundAgreed == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'issueReason', 'issueNote', 'clientRefundAgreed', 'updatedAt'])
+          ) ||
+          // Action 4: Worker submits proof/explanation contesting a refund claim (funds stay blocked in 'litige')
+          (
+            existing().status == 'litige' &&
+            incoming().status == 'litige' &&
+            request.auth.uid == existing().fundiOwnerUid &&
+            'fundiProofNote' in incoming() &&
+            incoming().fundiProofNote.size() >= 5 &&
+            incoming().fundiRefundAgreed == false &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fundiProofNote', 'fundiRefundAgreed', 'updatedAt'])
+          ) ||
+          // Action 5: Mutual-agreement refund ('litige' -> 'rembourse') with mandatory 1% TUMAINI fee
+          (
+            existing().status == 'litige' &&
+            incoming().status == 'rembourse' &&
+            existing().clientRefundAgreed == true &&
+            request.auth.uid == existing().fundiOwnerUid &&
+            incoming().fundiRefundAgreed == true &&
+            'platformFeeFc' in incoming() &&
+            'refundAmountFc' in incoming() &&
+            incoming().platformFeeFc == int((existing().amountFc + 50) / 100) &&
+            incoming().refundAmountFc == existing().amountFc - incoming().platformFeeFc &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'fundiRefundAgreed', 'fundiProofNote', 'platformFeeFc', 'refundAmountFc', 'updatedAt'])
           )
         );
 

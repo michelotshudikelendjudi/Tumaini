@@ -225,8 +225,17 @@ export function HomeScreen({
                   ))}
                 </select>
 
-                <div className="mt-3 text-xs font-bold text-slate-500">
-                  Commune / Quartier ({provInfo.capital})
+                <div className="mt-3 flex items-center justify-between gap-2 text-xs font-bold text-slate-500">
+                  <span>
+                    {provInfo.territories.length > 0
+                      ? `Territoires & communes (${provInfo.capital})`
+                      : `Communes (${provInfo.capital})`}
+                  </span>
+                  <span className="tabular-nums text-[#0B7A3E]">
+                    {provInfo.territories.length > 0
+                      ? `${provInfo.territories.length} territoires`
+                      : `${provInfo.communes.length} communes`}
+                  </span>
                 </div>
                 <div className="mt-1.5 grid grid-cols-2 gap-1.5">
                   {provInfo.communes.map((q) => {

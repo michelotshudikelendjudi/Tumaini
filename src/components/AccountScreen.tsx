@@ -3,9 +3,10 @@ import {
   BadgeCheck,
   Briefcase,
   Check,
+  Copy,
+  ExternalLink,
   Globe,
   Heart,
-  LogIn,
   LogOut,
   MapPin,
   Phone,
@@ -21,8 +22,12 @@ import {
   formatRating,
 } from '../data/tumainiData';
 import {DRC_LANGUAGES} from '../i18n/translations';
-import type {CloudFundiDoc, CloudUserDoc} from '../lib/firebase';
-import {sanitizeText, validateDrcPhone} from '../utils/validation';
+import {
+  fetchFundiContactDetails,
+  type CloudFundiDoc,
+  type CloudUserDoc,
+} from '../lib/firebase';
+import {isValidEmail, sanitizeText, validateDrcPhone} from '../utils/validation';
 import type {
   AppLanguage,
   Fundi,
@@ -32,6 +37,8 @@ import type {
   UserProfile,
 } from '../types/tumaini';
 import {FundiAvatar} from './BrandMark';
+import {AuthLoginCard, PasswordSecurityCard} from './PasswordSecuritySection';
+import {PWAInstallButton} from './PWAInstallButton';
 
 interface AccountScreenProps {
   allFundis: Fundi[];
@@ -43,7 +50,13 @@ interface AccountScreenProps {
   authLoading: boolean;
   favoriteIds: string[];
   completedCount: number;
+  retainedFeesFc?: number;
+  refundedCount?: number;
   onSignIn: () => Promise<void>;
+  onEmailSignIn: (email: string, password: string) => Promise<void>;
+  onEmailSignUp: (email: string, password: string) => Promise<void>;
+  onResetPassword: (email: string) => Promise<void>;
+  onUserReloaded: (user: FirebaseUser | null) => void;
   onSignOut: () => Promise<void>;
   onCompleteOnboarding: (params: {
     role: 'client' | 'fundi';
@@ -65,6 +78,9 @@ interface AccountScreenProps {
     startingPriceFc: number;
     bio: string;
     phone: string;
+    whatsapp: string;
+    publicEmail: string;
+    allowPublicContact: boolean;
   }) => Promise<void>;
   onAdminToggleVerify: (fundiId: string, verified: boolean) => Promise<void>;
   onSelectFundi: (fundi: Fundi) => void;
@@ -80,7 +96,13 @@ export function AccountScreen({
   authLoading,
   favoriteIds,
   completedCount,
+  retainedFeesFc = 0,
+  refundedCount = 0,
   onSignIn,
+  onEmailSignIn,
+  onEmailSignUp,
+  onResetPassword,
+  onUserReloaded,
   onSignOut,
   onCompleteOnboarding,
   onUpdateProfile,
@@ -114,6 +136,10 @@ export function AccountScreen({
   const [wBio, setWBio] = useState(
     myWorkerCard?.bio ?? 'Intervention rapide et travail soigné.',
   );
+  const [wWhatsapp, setWWhatsapp] = useState(profile.phone);
+  const [wPublicEmail, setWPublicEmail] = useState(authUser?.email ?? '');
+  const [wAllowPublicContact, setWAllowPublicContact] = useState(true);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [workerSaved, setWorkerSaved] = useState(false);
 
   const provinceInfo = getProvinceInfo(province);
@@ -139,6 +165,20 @@ export function AccountScreen({
       setWBio(myWorkerCard.bio);
     }
   }, [myWorkerCard]);
+
+  useEffect(() => {
+    if (!authUser || cloudUser?.role !== 'fundi') return;
+    let active = true;
+    fetchFundiContactDetails(authUser.uid).then((details) => {
+      if (!active || !details) return;
+      setWWhatsapp(details.whatsapp || details.phone);
+      setWPublicEmail(details.publicEmail);
+      setWAllowPublicContact(details.allowPublicContact);
+    });
+    return () => {
+      active = false;
+    };
+  }, [authUser, cloudUser?.role]);
 
   const favoriteFundis = allFundis.filter((f) => favoriteIds.includes(f.id));
 
@@ -230,6 +270,21 @@ export function AccountScreen({
       setErrorMsg('Vérifiez votre numéro Mobile Money RDC dans « Mes informations ».');
       return;
     }
+    const rawWa = wWhatsapp.trim();
+    let normalizedWa = '';
+    if (rawWa) {
+      const waCheck = validateDrcPhone(rawWa);
+      if (!waCheck.valid) {
+        setErrorMsg('Entrez un numéro WhatsApp RDC valide (+243 8XX / 9XX...).');
+        return;
+      }
+      normalizedWa = waCheck.normalized;
+    }
+    const cleanEmail = wPublicEmail.trim().toLowerCase();
+    if (cleanEmail && !isValidEmail(cleanEmail)) {
+      setErrorMsg('Entrez une adresse e-mail de contact publique valide.');
+      return;
+    }
     const cleanWQuartier =
       sanitizeText(wQuartier, 60) || workerProvinceInfo.communes[0] || 'Centre-Ville';
     setErrorMsg(null);
@@ -246,6 +301,9 @@ export function AccountScreen({
         startingPriceFc: Number(wPrice) || 5000,
         bio: wBio,
         phone: phoneCheck.normalized,
+        whatsapp: normalizedWa,
+        publicEmail: cleanEmail,
+        allowPublicContact: wAllowPublicContact,
       });
       setWorkerSaved(true);
       window.setTimeout(() => setWorkerSaved(false), 2500);
@@ -254,6 +312,16 @@ export function AccountScreen({
     } finally {
       setBusy(false);
     }
+  }
+
+  function handleCopyOwnProfileLink() {
+    if (!authUser) return;
+    const url = `${window.location.origin}/?fundi=${encodeURIComponent(authUser.uid)}`;
+    if (navigator.clipboard) {
+      void navigator.clipboard.writeText(url);
+    }
+    setCopiedLink(true);
+    window.setTimeout(() => setCopiedLink(false), 2400);
   }
 
   // Signed-in but needs onboarding (choose Client vs Fundi)
@@ -354,7 +422,7 @@ export function AccountScreen({
 
               <div className="space-y-1.5">
                 <label htmlFor="onb-quartier" className="text-xs font-bold text-slate-600">
-                  Commune / Quartier
+                  Territoire / Commune / Quartier
                 </label>
                 <input
                   id="onb-quartier"
@@ -452,27 +520,24 @@ export function AccountScreen({
         </div>
       </section>
 
-      {/* Sign-in Prompt when unauthenticated */}
+      {/* Sign-in / Register with Email + Password or Google */}
       {!authUser && (
-        <section className="flex flex-col items-start justify-between gap-4 rounded-3xl border border-[#0B7A3E]/25 bg-white p-5 shadow-xs sm:flex-row sm:items-center">
-          <div className="space-y-1">
-            <h2 className="font-display text-base font-extrabold text-[#10243E]">
-              Connectez votre compte sécurisé
-            </h2>
-            <p className="text-sm text-slate-600">
-              Indispensable pour protéger vos réservations, vos numéros et publier votre fiche de travailleur (fundi).
-            </p>
-          </div>
-          <button
-            type="button"
-            disabled={busy || authLoading}
-            onClick={() => void handleSignInClick()}
-            className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#10243E] px-5 text-sm font-extrabold text-white transition hover:bg-[#193458] disabled:opacity-60"
-          >
-            <LogIn size={17} />
-            Continuer avec Google
-          </button>
-        </section>
+        <AuthLoginCard
+          busy={busy}
+          authLoading={authLoading}
+          onGoogleSignIn={handleSignInClick}
+          onEmailSignIn={onEmailSignIn}
+          onEmailSignUp={onEmailSignUp}
+          onResetPassword={onResetPassword}
+        />
+      )}
+
+      {/* Password management & email verification when signed in */}
+      {authUser && (
+        <PasswordSecurityCard
+          authUser={authUser}
+          onUserReloaded={onUserReloaded}
+        />
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
@@ -538,7 +603,7 @@ export function AccountScreen({
 
             <div className="space-y-1.5">
               <label htmlFor="prof-quartier" className="text-xs font-bold text-slate-600">
-                Commune / Quartier
+                Territoire / Commune / Quartier
               </label>
               <input
                 id="prof-quartier"
@@ -659,6 +724,8 @@ export function AccountScreen({
               Votre numéro privé et vos réservations sont strictement isolés : seuls vous et l’interlocuteur concerné y avez accès, et personne ne peut modifier votre rôle, vos tarifs ou vos avis.
             </p>
           </section>
+
+          <PWAInstallButton variant="card" />
         </div>
       </div>
 
@@ -743,7 +810,7 @@ export function AccountScreen({
 
             <div className="space-y-1">
               <label htmlFor="w-quartier" className="text-xs font-bold text-slate-600">
-                Commune / Quartier
+                Territoire / Commune / Quartier
               </label>
               <input
                 id="w-quartier"
@@ -831,6 +898,57 @@ export function AccountScreen({
             />
           </div>
 
+          {/* Public read-only contact coordinates */}
+          <div className="space-y-3 rounded-2xl border border-[#0B7A3E]/20 bg-[#EEF9F3]/60 p-4">
+            <div>
+              <h3 className="font-display text-sm font-extrabold text-[#10243E]">
+                Coordonnées de contact (lecture seule pour les clients)
+              </h3>
+              <p className="text-xs text-slate-600">
+                Les clients peuvent consulter votre fiche et vous contacter avec ces coordonnées sans rien pouvoir modifier sur votre compte.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label htmlFor="w-whatsapp" className="text-xs font-bold text-slate-600">
+                  Numéro WhatsApp (+243, optionnel)
+                </label>
+                <input
+                  id="w-whatsapp"
+                  type="tel"
+                  maxLength={20}
+                  value={wWhatsapp}
+                  onChange={(e) => setWWhatsapp(e.target.value)}
+                  placeholder="+243 812 345 678"
+                  className="min-h-[44px] w-full rounded-2xl border border-slate-200 bg-white px-3.5 text-sm font-semibold text-[#10243E] tabular-nums"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="w-public-email" className="text-xs font-bold text-slate-600">
+                  E-mail professionnel (optionnel)
+                </label>
+                <input
+                  id="w-public-email"
+                  type="email"
+                  maxLength={120}
+                  value={wPublicEmail}
+                  onChange={(e) => setWPublicEmail(e.target.value)}
+                  placeholder="contact@exemple.com"
+                  className="min-h-[44px] w-full rounded-2xl border border-slate-200 bg-white px-3.5 text-sm font-semibold text-[#10243E]"
+                />
+              </div>
+            </div>
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold text-[#10243E]">
+              <input
+                type="checkbox"
+                checked={wAllowPublicContact}
+                onChange={(e) => setWAllowPublicContact(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-[#0B7A3E] focus:ring-[#0B7A3E]"
+              />
+              Autoriser les visiteurs à voir mes coordonnées publiques pour me contacter
+            </label>
+          </div>
+
           <button
             type="submit"
             disabled={busy}
@@ -847,43 +965,85 @@ export function AccountScreen({
               'Publier ma fiche Fundi'
             )}
           </button>
+
+          {myWorkerCard && authUser && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const ownFundi = allFundis.find((f) => f.id === myWorkerCard.fundiId);
+                  if (ownFundi) onSelectFundi(ownFundi);
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl border border-[#0B7A3E]/25 bg-white px-4 text-xs font-bold text-[#0B7A3E] transition hover:bg-[#EEF9F3]"
+              >
+                <ExternalLink size={15} />
+                Voir ma fiche publique (lecture seule)
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyOwnProfileLink}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-[#F4F7F5] px-4 text-xs font-bold text-[#10243E] transition hover:bg-slate-200/70"
+              >
+                {copiedLink ? <Check size={15} className="text-[#0B7A3E]" /> : <Copy size={15} />}
+                {copiedLink ? 'Lien public copié' : 'Copier le lien de ma fiche'}
+              </button>
+            </div>
+          )}
         </form>
       )}
 
-      {/* Admin Verification Panel */}
-      {isAdmin && cloudFundis.length > 0 && (
-        <section className="space-y-3 rounded-3xl border border-[#10243E]/15 bg-white p-5 shadow-xs">
-          <h2 className="font-display text-base font-extrabold text-[#10243E]">
-            Vérification des travailleurs (Admin)
-          </h2>
-          <div className="divide-y divide-slate-100">
-            {cloudFundis.map((worker) => (
-              <div
-                key={worker.fundiId}
-                className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
-              >
-                <div>
-                  <p className="font-display text-sm font-bold text-[#10243E]">
-                    {worker.name} · {worker.specialty}
-                  </p>
-                  <p className="text-xs text-slate-500 tabular-nums">
-                    {worker.province} · {worker.quartier} · Dès {formatFc(worker.startingPriceFc)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void onAdminToggleVerify(worker.fundiId, !worker.verifiedId)}
-                  className={`min-h-[38px] rounded-xl px-4 text-xs font-bold transition ${
-                    worker.verifiedId
-                      ? 'bg-slate-100 text-[#10243E] hover:bg-rose-50 hover:text-rose-700'
-                      : 'bg-[#0B7A3E] text-white hover:bg-[#096432]'
-                  }`}
-                >
-                  {worker.verifiedId ? 'Retirer le badge' : 'Vérifier le profil'}
-                </button>
-              </div>
-            ))}
+      {/* Admin Retained Fees & Verification Panel */}
+      {isAdmin && (
+        <section className="space-y-4 rounded-3xl border border-[#10243E]/15 bg-white p-5 shadow-xs">
+          <div className="rounded-2xl border border-[#FFB800]/45 bg-[#FFF8E1] p-4">
+            <p className="text-xs font-bold text-amber-900">
+              Frais TUMAINI retenus (1 % sur remboursements)
+            </p>
+            <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-2">
+              <p className="font-display text-2xl font-extrabold text-[#10243E] tabular-nums">
+                {formatFc(retainedFeesFc)}
+              </p>
+              <span className="text-xs font-semibold text-amber-900 tabular-nums">
+                {refundedCount} remboursement{refundedCount > 1 ? 's' : ''} clôturé{refundedCount > 1 ? 's' : ''}
+              </span>
+            </div>
           </div>
+
+          {cloudFundis.length > 0 && (
+            <>
+              <h2 className="font-display text-base font-extrabold text-[#10243E]">
+                Vérification des travailleurs (Admin)
+              </h2>
+              <div className="divide-y divide-slate-100">
+                {cloudFundis.map((worker) => (
+                  <div
+                    key={worker.fundiId}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                  >
+                    <div>
+                      <p className="font-display text-sm font-bold text-[#10243E]">
+                        {worker.name} · {worker.specialty}
+                      </p>
+                      <p className="text-xs text-slate-500 tabular-nums">
+                        {worker.province} · {worker.quartier} · Dès {formatFc(worker.startingPriceFc)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void onAdminToggleVerify(worker.fundiId, !worker.verifiedId)}
+                      className={`min-h-[38px] rounded-xl px-4 text-xs font-bold transition ${
+                        worker.verifiedId
+                          ? 'bg-slate-100 text-[#10243E] hover:bg-rose-50 hover:text-rose-700'
+                          : 'bg-[#0B7A3E] text-white hover:bg-[#096432]'
+                      }`}
+                    >
+                      {worker.verifiedId ? 'Retirer le badge' : 'Vérifier le profil'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </section>
       )}
     </div>

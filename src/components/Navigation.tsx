@@ -2,6 +2,7 @@ import {ClipboardList, Home, Mic, Search, User} from 'lucide-react';
 import {t} from '../i18n/translations';
 import type {AppLanguage, ScreenId} from '../types/tumaini';
 import {TumainiLogoMark} from './BrandMark';
+import {PWAInstallButton} from './PWAInstallButton';
 
 interface NavigationProps {
   currentScreen: ScreenId;
@@ -69,14 +70,17 @@ export function DesktopTopBar({
           ))}
         </nav>
 
-        <button
-          type="button"
-          onClick={() => onNavigate('voice')}
-          className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-[#0B7A3E] px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-[#0B7A3E]/20 transition hover:bg-[#096432] active:scale-[0.98]"
-        >
-          <Mic size={16} />
-          {ui.voiceTitle}
-        </button>
+        <div className="flex shrink-0 items-center gap-2.5">
+          <PWAInstallButton variant="header" />
+          <button
+            type="button"
+            onClick={() => onNavigate('voice')}
+            className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-[#0B7A3E] px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-[#0B7A3E]/20 transition hover:bg-[#096432] active:scale-[0.98]"
+          >
+            <Mic size={16} />
+            {ui.voiceTitle}
+          </button>
+        </div>
       </div>
     </header>
   );

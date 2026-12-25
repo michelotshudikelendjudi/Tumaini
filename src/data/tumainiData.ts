@@ -173,6 +173,24 @@ export const PAYMENT_PROVIDERS: Array<{
     shortCode: 'O',
     prefixHint: '+243 84X / 85X / 89X',
   },
+  {
+    id: 'afrimoney',
+    name: 'Afrimoney',
+    tagline: 'Africell RDC · Rapide',
+    color: '#7E22CE',
+    bgTint: '#F3E8FF',
+    shortCode: 'AF',
+    prefixHint: '+243 90X / 91X',
+  },
+  {
+    id: 'illicocash',
+    name: 'IllicoCash',
+    tagline: 'Rawbank RDC · Mobile Banking',
+    color: '#0F4C81',
+    bgTint: '#E6F0FA',
+    shortCode: 'IC',
+    prefixHint: '+243 8XX / 9XX',
+  },
 ];
 
 export const DEFAULT_USER_PROFILE: UserProfile = {

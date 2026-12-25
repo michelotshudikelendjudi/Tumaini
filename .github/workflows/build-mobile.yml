@@ -1,0 +1,132 @@
+name: Build Mobile (Android APK & iOS)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  android-apk:
+    name: Build Android APK (Debug)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Build web app (Vite + PWA)
+        run: npm run build
+
+      - name: Install Capacitor Android CLI & platform
+        run: npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
+
+      - name: Initialize and sync Android project
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Copy TUMAINI launcher icons to Android
+        run: |
+          for density in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+            mkdir -p "android/app/src/main/res/${density}"
+            cp public/pwa-192x192.png "android/app/src/main/res/${density}/ic_launcher.png"
+            cp public/pwa-maskable-512x512.png "android/app/src/main/res/${density}/ic_launcher_round.png"
+            cp public/pwa-maskable-512x512.png "android/app/src/main/res/${density}/ic_launcher_foreground.png"
+          done
+
+      - name: Assemble Android Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TUMAINI-Android-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  ios-ipa:
+    name: Build iOS Archive (Unsigned IPA)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Build web app (Vite + PWA)
+        run: npm run build
+
+      - name: Install Capacitor iOS CLI & platform
+        run: npm install --no-save @capacitor/core @capacitor/cli @capacitor/ios
+
+      - name: Initialize and sync iOS project
+        run: |
+          if [ ! -d "ios" ]; then
+            npx cap add ios
+          fi
+          npx cap sync ios
+
+      - name: Copy TUMAINI AppIcon to iOS
+        run: |
+          ICON_DIR="ios/App/App/Assets.xcassets/AppIcon.appiconset"
+          mkdir -p "${ICON_DIR}"
+          cp public/pwa-maskable-512x512.png "${ICON_DIR}/AppIcon-512@2x.png"
+
+      - name: Build iOS archive (unsigned)
+        run: |
+          xcodebuild \
+            -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build/TUMAINI.xcarchive \
+            archive \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/TUMAINI.xcarchive/Products/Applications/App.app build/ipa/Payload/
+          cd build/ipa && zip -r ../TUMAINI-unsigned.ipa Payload
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TUMAINI-iOS-Archive
+          path: build/TUMAINI-unsigned.ipa
+          if-no-files-found: error

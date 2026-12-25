@@ -1,9 +1,20 @@
 import {initializeApp} from 'firebase/app';
 import {
+  EmailAuthProvider,
   GoogleAuthProvider,
+  createUserWithEmailAndPassword,
   getAuth,
+  linkWithCredential,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updatePassword,
+  type User as FirebaseUser,
 } from 'firebase/auth';
 import {
   collection,
@@ -32,7 +43,9 @@ import type {
 } from '../types/tumaini';
 import {getProvinceInfo} from '../data/drcProvinces';
 import {
+  computeRefundBreakdown,
   generateSecureRef,
+  isValidEmail,
   isValidLanguage,
   isValidProvince,
   maskPhoneNumber,
@@ -113,8 +126,132 @@ export async function testConnection(): Promise<void> {
 
 void testConnection();
 
+export function mapAuthErrorToFrench(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as {code?: unknown}).code)
+      : '';
+  switch (code) {
+    case 'auth/invalid-email':
+      return 'Adresse e-mail invalide.';
+    case 'auth/email-already-in-use':
+      return 'Un compte existe déjà avec cette adresse e-mail.';
+    case 'auth/weak-password':
+      return 'Mot de passe trop faible (minimum 6 à 8 caractères recommandés).';
+    case 'auth/wrong-password':
+    case 'auth/invalid-credential':
+    case 'auth/user-not-found':
+      return 'E-mail ou mot de passe incorrect.';
+    case 'auth/too-many-requests':
+      return 'Trop de tentatives. Veuillez patienter quelques minutes avant de réessayer.';
+    case 'auth/requires-recent-login':
+      return 'Pour votre sécurité, reconnectez-vous puis modifiez votre mot de passe.';
+    case 'auth/operation-not-allowed':
+      return 'La connexion par e-mail/mot de passe doit être activée dans Firebase Console (Authentication → Sign-in method).';
+    case 'auth/network-request-failed':
+      return 'Erreur réseau. Vérifiez votre connexion Internet.';
+    case 'auth/popup-closed-by-user':
+      return 'Fenêtre de connexion fermée.';
+    default:
+      return error instanceof Error && error.message
+        ? error.message
+        : 'Impossible de finaliser cette opération.';
+  }
+}
+
+export function hasPasswordProvider(user: FirebaseUser | null): boolean {
+  if (!user) return false;
+  return user.providerData.some((p) => p.providerId === 'password');
+}
+
 export async function signInWithGoogle() {
   return signInWithPopup(auth, googleProvider);
+}
+
+export async function signUpWithEmailPassword(email: string, password: string) {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!isValidEmail(cleanEmail)) {
+    throw new Error('Adresse e-mail invalide.');
+  }
+  if (password.length < 8) {
+    throw new Error('Choisissez un mot de passe d’au moins 8 caractères.');
+  }
+  const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+  await sendEmailVerification(cred.user);
+  return cred.user;
+}
+
+export async function signInWithEmailPassword(email: string, password: string) {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!isValidEmail(cleanEmail)) {
+    throw new Error('Adresse e-mail invalide.');
+  }
+  if (!password) {
+    throw new Error('Entrez votre mot de passe.');
+  }
+  const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+  return cred.user;
+}
+
+export async function sendPasswordReset(email: string): Promise<void> {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!isValidEmail(cleanEmail)) {
+    throw new Error('Entrez une adresse e-mail valide pour recevoir le lien.');
+  }
+  await sendPasswordResetEmail(auth, cleanEmail);
+}
+
+export async function resendVerificationEmail(): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Vous devez être connecté.');
+  await sendEmailVerification(user);
+}
+
+export async function reloadCurrentUser(): Promise<FirebaseUser | null> {
+  const user = auth.currentUser;
+  if (!user) return null;
+  await reload(user);
+  return auth.currentUser;
+}
+
+export async function changeOrSetUserPassword(params: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<'updated' | 'linked'> {
+  const user = auth.currentUser;
+  if (!user || !user.email) {
+    throw new Error('Connectez-vous à votre compte pour gérer votre mot de passe.');
+  }
+  if (params.newPassword.length < 8) {
+    throw new Error('Le nouveau mot de passe doit contenir au moins 8 caractères.');
+  }
+
+  if (hasPasswordProvider(user)) {
+    if (!params.currentPassword) {
+      throw new Error('Saisissez votre mot de passe actuel.');
+    }
+    const credential = EmailAuthProvider.credential(user.email, params.currentPassword);
+    await reauthenticateWithCredential(user, credential);
+    await updatePassword(user, params.newPassword);
+    return 'updated';
+  }
+
+  const newCredential = EmailAuthProvider.credential(user.email, params.newPassword);
+  try {
+    await linkWithCredential(user, newCredential);
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as {code?: unknown}).code)
+        : '';
+    if (code === 'auth/requires-recent-login') {
+      await reauthenticateWithPopup(user, googleProvider);
+      await linkWithCredential(user, newCredential);
+    } else {
+      throw err;
+    }
+  }
+  return 'linked';
 }
 
 export async function signOutUser() {
@@ -145,6 +282,15 @@ export interface CloudFundiDoc {
   jobsCompleted: number;
   avatarBg: string;
   initials: string;
+}
+
+export interface CloudFundiContactDoc {
+  fundiId: string;
+  ownerUid: string;
+  phone: string;
+  whatsapp: string;
+  publicEmail: string;
+  allowPublicContact: boolean;
 }
 
 export async function fetchUserDoc(uid: string): Promise<CloudUserDoc | null> {
@@ -276,12 +422,30 @@ export async function saveWorkerProfile(params: {
   startingPriceFc: number;
   bio: string;
   phone: string;
+  whatsapp?: string;
+  publicEmail?: string;
+  allowPublicContact?: boolean;
   existing?: CloudFundiDoc | null;
 }): Promise<void> {
   const phoneCheck = validateDrcPhone(params.phone);
   if (!phoneCheck.valid) {
-    throw new Error('Numéro Mobile Money RDC invalide (+243 8XX / 9XX...).');
+    throw new Error('Numéro de téléphone RDC invalide (+243 8XX / 9XX...).');
   }
+  const rawWhatsapp = (params.whatsapp ?? '').trim();
+  let normalizedWhatsapp = '';
+  if (rawWhatsapp) {
+    const waCheck = validateDrcPhone(rawWhatsapp);
+    if (!waCheck.valid) {
+      throw new Error('Numéro WhatsApp RDC invalide (+243 8XX / 9XX...).');
+    }
+    normalizedWhatsapp = waCheck.normalized;
+  }
+  const cleanPublicEmail = (params.publicEmail ?? '').trim().toLowerCase().slice(0, 120);
+  if (cleanPublicEmail && !isValidEmail(cleanPublicEmail)) {
+    throw new Error('Adresse e-mail de contact publique invalide.');
+  }
+  const allowPublicContact = params.allowPublicContact !== false;
+
   const cleanName = sanitizeText(params.name, 80);
   const cleanSpecialty = sanitizeText(params.specialty, 60);
   const cleanBio = sanitizeMultilineText(params.bio, 400);
@@ -299,6 +463,16 @@ export async function saveWorkerProfile(params: {
   const publicRef = doc(db, 'public_fundis', params.uid);
   const contactRef = doc(db, 'fundi_contacts', params.uid);
 
+  const contactPayload = {
+    fundiId: params.uid,
+    ownerUid: params.uid,
+    phone: phoneCheck.normalized,
+    whatsapp: normalizedWhatsapp,
+    publicEmail: cleanPublicEmail,
+    allowPublicContact,
+    updatedAt: serverTimestamp(),
+  };
+
   if (params.existing) {
     batch.update(publicRef, {
       name: cleanName,
@@ -314,16 +488,7 @@ export async function saveWorkerProfile(params: {
       initials,
       updatedAt: serverTimestamp(),
     });
-    batch.set(
-      contactRef,
-      {
-        fundiId: params.uid,
-        ownerUid: params.uid,
-        phone: phoneCheck.normalized,
-        updatedAt: serverTimestamp(),
-      },
-      {merge: true},
-    );
+    batch.set(contactRef, contactPayload, {merge: true});
   } else {
     batch.set(publicRef, {
       fundiId: params.uid,
@@ -346,12 +511,7 @@ export async function saveWorkerProfile(params: {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    batch.set(contactRef, {
-      fundiId: params.uid,
-      ownerUid: params.uid,
-      phone: phoneCheck.normalized,
-      updatedAt: serverTimestamp(),
-    });
+    batch.set(contactRef, contactPayload);
   }
 
   try {
@@ -421,15 +581,43 @@ export async function fetchAllFundisForAdmin(): Promise<CloudFundiDoc[]> {
   }
 }
 
+export async function fetchPublicFundiById(fundiId: string): Promise<CloudFundiDoc | null> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(fundiId)) return null;
+  const path = `public_fundis/${fundiId}`;
+  try {
+    const snap = await getDoc(doc(db, 'public_fundis', fundiId));
+    if (!snap.exists()) return null;
+    return mapFundiDoc(snap.id, snap.data());
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
 export async function fetchFundiContact(fundiId: string): Promise<string | null> {
-  if (!auth.currentUser?.emailVerified) return null;
+  const details = await fetchFundiContactDetails(fundiId);
+  return details?.phone ?? null;
+}
+
+export async function fetchFundiContactDetails(
+  fundiId: string,
+): Promise<CloudFundiContactDoc | null> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(fundiId)) return null;
   const path = `fundi_contacts/${fundiId}`;
   try {
     const snap = await getDoc(doc(db, 'fundi_contacts', fundiId));
     if (!snap.exists()) return null;
-    return String(snap.data().phone || '');
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
+    const d = snap.data();
+    return {
+      fundiId: String(d.fundiId || fundiId),
+      ownerUid: String(d.ownerUid || ''),
+      phone: String(d.phone || ''),
+      whatsapp: typeof d.whatsapp === 'string' ? d.whatsapp : '',
+      publicEmail: typeof d.publicEmail === 'string' ? d.publicEmail : '',
+      allowPublicContact: d.allowPublicContact !== false,
+    };
+  } catch {
+    // Contact may be restricted when allowPublicContact is false and visitor is unauthenticated
+    return null;
   }
 }
 
@@ -535,6 +723,65 @@ export async function fetchBookingsForUser(
         reviewComment: typeof data.reviewComment === 'string' ? data.reviewComment : undefined,
         issueReason: typeof data.issueReason === 'string' ? data.issueReason : undefined,
         issueNote: typeof data.issueNote === 'string' ? data.issueNote : undefined,
+        clientRefundAgreed:
+          typeof data.clientRefundAgreed === 'boolean' ? data.clientRefundAgreed : undefined,
+        fundiRefundAgreed:
+          typeof data.fundiRefundAgreed === 'boolean' ? data.fundiRefundAgreed : undefined,
+        fundiProofNote:
+          typeof data.fundiProofNote === 'string' ? data.fundiProofNote : undefined,
+        platformFeeFc:
+          typeof data.platformFeeFc === 'number' ? data.platformFeeFc : undefined,
+        refundAmountFc:
+          typeof data.refundAmountFc === 'number' ? data.refundAmountFc : undefined,
+        receiptRef: String(data.receiptRef || ''),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchRefundedBookingsForAdmin(): Promise<CloudBookingDoc[]> {
+  const path = 'bookings';
+  try {
+    const q = query(
+      collection(db, path),
+      where('status', '==', 'rembourse'),
+      limit(100),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      const province: Province = isValidProvince(data.province) ? data.province : 'Haut-Katanga';
+      return {
+        id: String(data.id || d.id),
+        clientUid: String(data.clientUid || ''),
+        clientName: String(data.clientName || ''),
+        fundiId: String(data.fundiId || ''),
+        fundiOwnerUid: String(data.fundiOwnerUid || ''),
+        fundiName: String(data.fundiName || ''),
+        taskTitle: String(data.taskTitle || ''),
+        province,
+        quartier: sanitizeText(String(data.quartier || getProvinceInfo(province).communes[0] || 'Centre-Ville'), 60) || 'Centre-Ville',
+        amountFc: Number(data.amountFc || 0),
+        provider: (data.provider as PaymentProvider) || 'mpesa',
+        phone: String(data.phoneMasked || ''),
+        phoneMasked: String(data.phoneMasked || ''),
+        status: data.status as Booking['status'],
+        createdAt: 'Remboursé',
+        completedCaption: String(data.completedCaption || 'Travail terminé'),
+        issueReason: typeof data.issueReason === 'string' ? data.issueReason : undefined,
+        issueNote: typeof data.issueNote === 'string' ? data.issueNote : undefined,
+        clientRefundAgreed:
+          typeof data.clientRefundAgreed === 'boolean' ? data.clientRefundAgreed : undefined,
+        fundiRefundAgreed:
+          typeof data.fundiRefundAgreed === 'boolean' ? data.fundiRefundAgreed : undefined,
+        fundiProofNote:
+          typeof data.fundiProofNote === 'string' ? data.fundiProofNote : undefined,
+        platformFeeFc:
+          typeof data.platformFeeFc === 'number' ? data.platformFeeFc : undefined,
+        refundAmountFc:
+          typeof data.refundAmountFc === 'number' ? data.refundAmountFc : undefined,
         receiptRef: String(data.receiptRef || ''),
       };
     });
@@ -586,8 +833,76 @@ export async function clientReportBookingIssue(
       status: 'litige',
       issueReason: sanitizeText(reason, 80),
       issueNote: sanitizeMultilineText(note, 400),
+      clientRefundAgreed: true,
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function workerSubmitDisputeProof(
+  bookingId: string,
+  proofNote: string,
+) {
+  const cleanProof = sanitizeMultilineText(proofNote, 400);
+  if (cleanProof.length < 5) {
+    throw new Error('Décrivez votre preuve en au moins 5 caractères.');
+  }
+  const path = `bookings/${bookingId}`;
+  try {
+    await updateDoc(doc(db, 'bookings', bookingId), {
+      fundiProofNote: cleanProof,
+      fundiRefundAgreed: false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function workerApproveMutualRefund(
+  bookingId: string,
+  amountFc: number,
+  note?: string,
+) {
+  const {platformFeeFc, refundAmountFc} = computeRefundBreakdown(amountFc);
+  const path = `bookings/${bookingId}`;
+  const payload: Record<string, unknown> = {
+    status: 'rembourse',
+    fundiRefundAgreed: true,
+    platformFeeFc,
+    refundAmountFc,
+    updatedAt: serverTimestamp(),
+  };
+  if (note && note.trim().length > 0) {
+    payload.fundiProofNote = sanitizeMultilineText(note, 400);
+  }
+  try {
+    await updateDoc(doc(db, 'bookings', bookingId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminResolveRefund(
+  bookingId: string,
+  amountFc: number,
+  reasonNote?: string,
+) {
+  const {platformFeeFc, refundAmountFc} = computeRefundBreakdown(amountFc);
+  const path = `bookings/${bookingId}`;
+  const payload: Record<string, unknown> = {
+    status: 'rembourse',
+    platformFeeFc,
+    refundAmountFc,
+    updatedAt: serverTimestamp(),
+  };
+  if (reasonNote && reasonNote.trim().length > 0) {
+    payload.issueNote = sanitizeMultilineText(reasonNote, 400);
+  }
+  try {
+    await updateDoc(doc(db, 'bookings', bookingId), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

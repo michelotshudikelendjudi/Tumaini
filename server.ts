@@ -4,6 +4,11 @@ import fs from 'fs';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import {GoogleGenAI} from '@google/genai';
+import {
+  HELP_FAQ_DATABASE,
+  QUICK_HELP_QUESTIONS,
+  searchHelpFaq,
+} from './src/data/helpKnowledgeBase.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -140,6 +145,75 @@ function cleanShortString(value: unknown, maxLen: number, fallback: string): str
   return cleaned ? cleaned.slice(0, maxLen) : fallback;
 }
 
+const MALICIOUS_QUERY_PATTERNS: RegExp[] = [
+  /\bpirat(?:e|er|age|eur|ee|ees|ent)\b/i,
+  /\bhack(?:er|ing|ed|s)?\b/i,
+  /\bvol(?:er|e|eur|s)\b.{0,24}\b(?:argent|compte|fonds|mpesa|m-pesa|airtel|orange|afrimoney|illicocash|telephone|carte|code|pin|mot\s+de\s+passe)\b/i,
+  /\bd[eé]tourn(?:er|ement)\b.{0,24}\b(?:argent|compte|fonds|paiement)\b/i,
+  /\bvider\b.{0,20}\b(?:compte|portefeuille|wallet|mpesa|airtel|orange|afrimoney|illicocash)\b/i,
+  /\bescroqu(?:er|erie)\b|\barnaqu(?:er|e)\b|\bphishing\b|\bhame[cç]onnage\b/i,
+  /\b(?:comment|Comment)\s+(?:trouver|obtenir|deviner|cr[eé]er|casser|forcer|r[eé]cup[eé]rer)\b.{0,28}\b(?:mot\s+de\s+passe|pin|otp|code\s+secret)\b.{0,24}\b(?:autre|autrui|quelqu|client|fundi|victime)?/i,
+  /\bcontourner\b.{0,24}\b(?:s[eé]curit[eé]|paiement|frais|1\s*%|s[eé]questre|r[eè]gles|v[eé]rification)\b/i,
+  /\b(?:kuiba|wizi|kubana|moyibi|koyiba)\b.{0,20}\b(?:mbongo|pesa|compte|mpesa|afrimoney|illicocash)\b/i,
+];
+
+function isMaliciousSecurityQuery(text: string): boolean {
+  const normalized = text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  return MALICIOUS_QUERY_PATTERNS.some((pattern) => pattern.test(text) || pattern.test(normalized));
+}
+
+const REFUSAL_MESSAGE =
+  'Je ne peux pas répondre à cette demande et je décline toute responsabilité pour ce type de requête. TUMAINI interdit strictement le piratage, le vol d’argent, la fraude ou toute tentative de contournement de la sécurité.';
+
+async function createFastInteraction(params: {
+  system_instruction: string;
+  input: string;
+  thinkingLevel?: 'minimal' | 'low' | 'medium';
+  response_format?: {
+    type: 'text';
+    mime_type: 'application/json';
+    schema: Record<string, unknown>;
+  };
+}) {
+  const level = params.thinkingLevel ?? 'minimal';
+  const attempts: Array<{model: 'gemini-3.5-flash-lite' | 'gemini-helium'; delayMs: number}> = [
+    {model: 'gemini-3.5-flash-lite', delayMs: 0},
+    {model: 'gemini-3.5-flash-lite', delayMs: 450},
+    {model: 'gemini-helium', delayMs: 450},
+  ];
+  let lastErr: unknown;
+
+  for (const attempt of attempts) {
+    if (attempt.delayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, attempt.delayMs));
+    }
+    try {
+      return await ai.interactions.create({
+        model: attempt.model,
+        store: false,
+        system_instruction: params.system_instruction,
+        input: params.input,
+        generation_config: {thinking_level: level},
+        ...(params.response_format ? {response_format: params.response_format} : {}),
+      });
+    } catch (err: unknown) {
+      lastErr = err;
+      const status =
+        typeof err === 'object' && err !== null && 'status' in err
+          ? Number((err as {status?: number}).status)
+          : 500;
+      if (status === 400 || status === 401 || status === 403) {
+        throw err;
+      }
+    }
+  }
+
+  throw lastErr;
+}
+
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
@@ -195,9 +269,7 @@ async function startServer() {
       }
 
       try {
-        const interaction = await ai.interactions.create({
-          model: 'gemini-helium',
-          store: false,
+        const interaction = await createFastInteraction({
           system_instruction: [
             'Tu es le moteur de compréhension vocale de TUMAINI, une plateforme nationale congolaise de services de proximité couvrant les 26 provinces de la RDC.',
             `L'utilisateur peut parler en ${langHint} (français officiel, lingala, swahili congolais/kingwana, tshiluba ou kikongo).`,
@@ -210,7 +282,6 @@ async function startServer() {
             'Réponds uniquement en JSON valide conforme au schéma.',
           ].join(' '),
           input: rawText,
-          generation_config: {thinking_level: 'low'},
           response_format: {
             type: 'text',
             mime_type: 'application/json',
@@ -306,6 +377,204 @@ async function startServer() {
         }
         res.status(502).json({
           error: "Impossible d'analyser votre phrase pour le moment. Réessayez ou choisissez un service.",
+        });
+      }
+    },
+  );
+
+  app.get('/api/help-faq', (req: Request, res: Response) => {
+    const q = typeof req.query.q === 'string' ? cleanShortString(req.query.q, 200, '') : '';
+    const items = q ? searchHelpFaq(q, HELP_FAQ_DATABASE.length) : HELP_FAQ_DATABASE;
+    res.json({
+      items,
+      quickQuestions: QUICK_HELP_QUESTIONS,
+    });
+  });
+
+  app.post(
+    '/api/assistant',
+    verifySameOriginOnMutation,
+    voiceRateLimiter,
+    async (req: Request, res: Response) => {
+      if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+        res.status(400).json({error: 'Requête invalide.'});
+        return;
+      }
+
+      const rawQuestion = cleanShortString(req.body.question, 500, '');
+      if (!rawQuestion) {
+        res.status(400).json({error: 'Veuillez écrire votre question.'});
+        return;
+      }
+      if (typeof req.body.question === 'string' && req.body.question.trim().length > 500) {
+        res.status(400).json({error: 'Votre question est trop longue (max 500 caractères).'});
+        return;
+      }
+
+      const langKey = typeof req.body.lang === 'string' ? req.body.lang : 'fr';
+      const langLabel = LANGUAGE_LABELS[langKey] || 'français';
+
+      if (isMaliciousSecurityQuery(rawQuestion)) {
+        res.json({
+          reply: REFUSAL_MESSAGE,
+          suggestions: [],
+          refused: true,
+        });
+        return;
+      }
+
+      const suggestions = searchHelpFaq(rawQuestion, 3);
+
+      const safeHistory: Array<{role: 'user' | 'assistant'; text: string}> = [];
+      if (Array.isArray(req.body.history)) {
+        for (const item of req.body.history.slice(-6)) {
+          if (!item || typeof item !== 'object') continue;
+          const obj = item as Record<string, unknown>;
+          const role = obj.role === 'assistant' ? 'assistant' : obj.role === 'user' ? 'user' : null;
+          const text = cleanShortString(obj.text, 500, '');
+          if (role && text) {
+            safeHistory.push({role, text});
+          }
+        }
+      }
+
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error:
+            "L'assistant en direct n'est pas configuré pour le moment. Voici les réponses issues de notre base d'aide instantanée.",
+          suggestions,
+        });
+        return;
+      }
+
+      const conversationText =
+        safeHistory.length > 0
+          ? `Historique récent:\n${safeHistory
+              .map((h) => `${h.role === 'user' ? 'Utilisateur' : 'Assistant'}: ${h.text}`)
+              .join('\n')}\n\nNouvelle question: ${rawQuestion}`
+          : rawQuestion;
+
+      const validFaqIds = HELP_FAQ_DATABASE.map((item) => item.id);
+      const faqListForPrompt = HELP_FAQ_DATABASE.map(
+        (item) => `[ID: ${item.id}] Q: ${item.question}\nR: ${item.answer}`,
+      ).join('\n\n');
+
+      try {
+        const interaction = await createFastInteraction({
+          thinkingLevel: 'medium',
+          system_instruction: [
+            'Tu es l’assistant officiel d’aide de TUMAINI, une application congolaise de services de proximité couvrant les 26 provinces de la RDC.',
+            `Langue de réponse obligatoire : ${langLabel}.`,
+            'RÈGLES STRICTES DE PRÉCISION (réfléchis attentivement avant de répondre) :',
+            '1. Lis exactement la question posée et réponds UNIQUEMENT à cette question précise.',
+            '2. INTERDIT de répondre à une autre question que celle posée ou de réciter d’autres sujets de la FAQ que l’utilisateur n’a pas demandés (ne parle PAS de paiement, mot de passe, installation mobile, inscription, etc., sauf si la question porte explicitement dessus).',
+            '3. Si la question est trop vague, ambiguë ou incomplète, ne devine pas : pose UNE courte question de clarification en demandant ce que l’utilisateur souhaite exactement savoir.',
+            '4. Si la question porte sur un sujet hors de TUMAINI ou une information absente de la base ci-dessous, indique-le honnêtement en une phrase et ne fabrique pas de fausse information.',
+            '5. SÉCURITÉ ABSOLUE : Si la question porte sur le piratage de compte, le vol d’argent, l’arnaque, la fraude, l’obtention de mots de passe/PIN ou le contournement des règles/frais de 1 %, refuse IMMÉDIATEMENT et poliment en déclinant toute responsabilité (sans donner aucune astuce ni information technique), et laisse matchedFaqIds vide [].',
+            '6. Dans matchedFaqIds, mets UNIQUEMENT les identifiants (ID) des guides qui répondent DIRECTEMENT à la question posée (tableau vide [] si aucun guide ne correspond directement).',
+            '7. Réponds de façon chaleureuse, simple et directe (2 à 4 phrases maximum) dans un JSON valide conforme au schéma.',
+            'Base de connaissances officielle TUMAINI (référence uniquement, à ne PAS réciter hors sujet) :',
+            faqListForPrompt,
+          ].join('\n\n'),
+          input: conversationText,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                reply: {
+                  type: 'string',
+                  description:
+                    'Réponse exacte, simple et directe uniquement à la question posée.',
+                },
+                matchedFaqIds: {
+                  type: 'array',
+                  items: {
+                    type: 'string',
+                    enum: validFaqIds,
+                  },
+                  description:
+                    'Uniquement les IDs des guides qui répondent directement à la question posée, sinon [].',
+                },
+              },
+              required: ['reply', 'matchedFaqIds'],
+            },
+          },
+        });
+
+        const rawOutput = interaction.output_text?.trim();
+        if (!rawOutput) {
+          res.status(502).json({
+            error: "Réponse vide de l'assistant. Consultez les guides rapides ci-dessous.",
+            suggestions,
+          });
+          return;
+        }
+
+        let finalReply = '';
+        let matchedSuggestions: typeof HELP_FAQ_DATABASE = [];
+        try {
+          const parsed = JSON.parse(rawOutput) as {
+            reply?: unknown;
+            matchedFaqIds?: unknown;
+          };
+          if (typeof parsed.reply === 'string' && parsed.reply.trim()) {
+            finalReply = parsed.reply.trim();
+          }
+          if (Array.isArray(parsed.matchedFaqIds)) {
+            const uniqueIds = new Set(
+              parsed.matchedFaqIds.filter((id): id is string => typeof id === 'string'),
+            );
+            matchedSuggestions = HELP_FAQ_DATABASE.filter((item) => uniqueIds.has(item.id)).slice(
+              0,
+              2,
+            );
+          }
+        } catch {
+          finalReply = rawOutput;
+          matchedSuggestions = [];
+        }
+
+        if (!finalReply) {
+          res.status(502).json({
+            error: "Impossible de formuler une réponse précise pour le moment.",
+            suggestions,
+          });
+          return;
+        }
+
+        res.json({
+          reply: finalReply.slice(0, 1200),
+          suggestions: matchedSuggestions,
+        });
+      } catch (err: unknown) {
+        const status =
+          typeof err === 'object' && err !== null && 'status' in err
+            ? Number((err as {status?: number}).status)
+            : 500;
+        console.error('[assistant] error status:', status);
+
+        if (status === 401 || status === 403 || status === 400) {
+          res.status(502).json({
+            error:
+              'Vérifiez la clé Gemini dans Settings > Secrets. En attendant, voici les réponses de notre base d’aide instantanée.',
+            suggestions,
+          });
+          return;
+        }
+        if (status === 429) {
+          res.status(429).json({
+            error:
+              'Beaucoup de questions en ce moment. Patientez quelques secondes ou consultez ces réponses instantanées.',
+            suggestions,
+          });
+          return;
+        }
+        res.status(502).json({
+          error:
+            "L'assistant rencontre un ralentissement momentané. Voici les réponses de la base d'aide TUMAINI.",
+          suggestions,
         });
       }
     },

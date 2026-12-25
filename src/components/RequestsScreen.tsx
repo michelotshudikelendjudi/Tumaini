@@ -54,6 +54,12 @@ const STATUS_META: Record<
     bgColor: '#FFEBEF',
     icon: 'alert',
   },
+  rembourse: {
+    label: 'Remboursé (-1 %)',
+    textColor: '#334155',
+    bgColor: '#F1F5F9',
+    icon: 'check',
+  },
 };
 
 export function RequestsScreen({
@@ -67,8 +73,8 @@ export function RequestsScreen({
   const [filter, setFilter] = useState<RequestFilter>('all');
 
   const filtered = bookings.filter((b) => {
-    if (filter === 'active') return b.status !== 'libere';
-    if (filter === 'done') return b.status === 'libere';
+    if (filter === 'active') return b.status !== 'libere' && b.status !== 'rembourse';
+    if (filter === 'done') return b.status === 'libere' || b.status === 'rembourse';
     return true;
   });
 
@@ -102,11 +108,11 @@ export function RequestsScreen({
             {id: 'all', label: `Toutes (${bookings.length})`},
             {
               id: 'active',
-              label: `En cours (${bookings.filter((b) => b.status !== 'libere').length})`,
+              label: `En cours (${bookings.filter((b) => b.status !== 'libere' && b.status !== 'rembourse').length})`,
             },
             {
               id: 'done',
-              label: `Terminées (${bookings.filter((b) => b.status === 'libere').length})`,
+              label: `Terminées (${bookings.filter((b) => b.status === 'libere' || b.status === 'rembourse').length})`,
             },
           ] as const
         ).map((tab) => {

@@ -9,10 +9,13 @@ import {AccountScreen} from './components/AccountScreen';
 import {ErrorBoundary} from './components/ErrorBoundary';
 import {FundiListScreen} from './components/FundiListScreen';
 import {FundiProfileScreen} from './components/FundiProfileScreen';
+import {HelpAssistant} from './components/HelpAssistant';
 import {HomeScreen} from './components/HomeScreen';
 import {DesktopTopBar, MobileBottomNav} from './components/Navigation';
+import {OfflineIndicator} from './components/OfflineIndicator';
 import {PaymentScreen} from './components/PaymentScreen';
 import {RequestsScreen} from './components/RequestsScreen';
+import {SplashScreen} from './components/SplashScreen';
 import {VoiceSearchScreen} from './components/VoiceSearchScreen';
 import {WorkCompletionScreen} from './components/WorkCompletionScreen';
 import {getProvinceInfo} from './data/drcProvinces';
@@ -24,6 +27,7 @@ import {
 } from './data/tumainiData';
 import {
   ADMIN_EMAIL,
+  adminResolveRefund,
   adminSetFundiVerified,
   auth,
   clientReleaseBooking,
@@ -33,17 +37,25 @@ import {
   fetchAllFundisForAdmin,
   fetchBookingsForUser,
   fetchMyFundiCard,
+  fetchPublicFundiById,
   fetchPublicFundis,
+  fetchRefundedBookingsForAdmin,
   fetchUserDoc,
   saveWorkerProfile,
+  sendPasswordReset,
+  signInWithEmailPassword,
   signInWithGoogle,
   signOutUser,
+  signUpWithEmailPassword,
   updateUserDoc,
+  workerApproveMutualRefund,
   workerMarkBookingDone,
+  workerSubmitDisputeProof,
   type CloudFundiDoc,
   type CloudUserDoc,
 } from './lib/firebase';
 import {
+  computeRefundBreakdown,
   generateSecureRef,
   sanitizeMultilineText,
   sanitizeText,
@@ -98,7 +110,8 @@ function cloudFundiToFundi(doc: CloudFundiDoc): Fundi {
     availability: doc.availability,
     availabilityLabel: doc.availability === 'now' ? 'Disponible' : 'Dans 30 min',
     startingPriceFc: doc.startingPriceFc,
-    phone: '+243 810 000 000',
+    phone: '',
+    isCloudProfile: true,
     avatarBg: doc.avatarBg,
     initials: doc.initials,
     bio: doc.bio,
@@ -126,9 +139,11 @@ function TumainiApp() {
   // Firebase Auth & Firestore state
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(null);
+  const [, setAuthVersion] = useState(0);
   const [cloudUser, setCloudUser] = useState<CloudUserDoc | null>(null);
   const [cloudFundis, setCloudFundis] = useState<CloudFundiDoc[]>([]);
   const [cloudBookings, setCloudBookings] = useState<Booking[] | null>(null);
+  const [adminRefundedBookings, setAdminRefundedBookings] = useState<Booking[]>([]);
 
   // Local preview state (used when not signed in)
   const [localProfile, setLocalProfile] = useState<UserProfile>(() =>
@@ -185,8 +200,12 @@ function TumainiApp() {
     const userIsAdmin = Boolean(user?.emailVerified && user.email === ADMIN_EMAIL);
 
     if (userIsAdmin) {
-      const adminList = await fetchAllFundisForAdmin();
+      const [adminList, refundedList] = await Promise.all([
+        fetchAllFundisForAdmin(),
+        fetchRefundedBookingsForAdmin().catch(() => []),
+      ]);
       setCloudFundis(adminList);
+      setAdminRefundedBookings(refundedList);
       return;
     }
 
@@ -201,15 +220,35 @@ function TumainiApp() {
     setCloudFundis(publicList);
   }
 
-  // Load verified public worker cards once at startup
+  // Load verified public worker cards once at startup + handle direct read-only profile link (?fundi=<id>)
   useEffect(() => {
     let active = true;
+    const sharedFundiId = new URLSearchParams(window.location.search).get('fundi');
+
     fetchPublicFundis()
-      .then((list) => {
-        if (active) setCloudFundis(list);
+      .then(async (list) => {
+        if (!active) return;
+        let combined = list;
+        if (sharedFundiId && /^[a-zA-Z0-9_-]{1,128}$/.test(sharedFundiId)) {
+          const existsInList = list.some((f) => f.fundiId === sharedFundiId);
+          if (!existsInList && !FUNDIS.some((f) => f.id === sharedFundiId)) {
+            const directCard = await fetchPublicFundiById(sharedFundiId).catch(() => null);
+            if (directCard) {
+              combined = [directCard, ...list];
+            }
+          }
+          if (active) {
+            setSelectedFundiId(sharedFundiId);
+            setScreen('profile');
+          }
+        }
+        if (active) setCloudFundis(combined);
       })
       .catch(() => {
-        // Keep showcase directory usable on transient network error
+        if (active && sharedFundiId && FUNDIS.some((f) => f.id === sharedFundiId)) {
+          setSelectedFundiId(sharedFundiId);
+          setScreen('profile');
+        }
       });
     return () => {
       active = false;
@@ -223,6 +262,7 @@ function TumainiApp() {
       if (!user) {
         setCloudUser(null);
         setCloudBookings(null);
+        setAdminRefundedBookings([]);
         setAuthReady(true);
         return;
       }
@@ -540,14 +580,132 @@ function TumainiApp() {
     setLocalBookings((prev) =>
       prev.map((b) =>
         b.id === bookingId && (b.status === 'bloque' || b.status === 'termine_a_valider')
-          ? {...b, status: 'litige', issueReason: safeReason, issueNote: safeNote}
+          ? {
+              ...b,
+              status: 'litige',
+              issueReason: safeReason,
+              issueNote: safeNote,
+              clientRefundAgreed: true,
+            }
           : b,
       ),
     );
   }
 
+  async function handleSubmitDisputeProof(bookingId: string, proofNote: string) {
+    const cleanProof = sanitizeMultilineText(proofNote, 400);
+    if (cleanProof.length < 5) {
+      throw new Error('Décrivez votre preuve en au moins 5 caractères.');
+    }
+
+    if (authUser && cloudUser && cloudBookings?.some((b) => b.id === bookingId)) {
+      await workerSubmitDisputeProof(bookingId, cleanProof);
+      const refreshed = await fetchBookingsForUser(authUser.uid, cloudUser.role);
+      setCloudBookings(refreshed);
+      return;
+    }
+
+    setLocalBookings((prev) =>
+      prev.map((b) =>
+        b.id === bookingId && b.status === 'litige'
+          ? {...b, fundiProofNote: cleanProof, fundiRefundAgreed: false}
+          : b,
+      ),
+    );
+  }
+
+  async function handleApproveMutualRefund(bookingId: string) {
+    const cloudTarget = cloudBookings?.find((b) => b.id === bookingId);
+    if (authUser && cloudUser && cloudTarget) {
+      await workerApproveMutualRefund(bookingId, cloudTarget.amountFc);
+      const refreshed = await fetchBookingsForUser(authUser.uid, cloudUser.role);
+      setCloudBookings(refreshed);
+      if (isAdmin) {
+        const refundedList = await fetchRefundedBookingsForAdmin().catch(() => []);
+        setAdminRefundedBookings(refundedList);
+      }
+      return;
+    }
+
+    setLocalBookings((prev) =>
+      prev.map((b) => {
+        if (b.id !== bookingId || b.status !== 'litige' || b.clientRefundAgreed === false) {
+          return b;
+        }
+        const {platformFeeFc, refundAmountFc} = computeRefundBreakdown(b.amountFc);
+        return {
+          ...b,
+          status: 'rembourse',
+          clientRefundAgreed: true,
+          fundiRefundAgreed: true,
+          platformFeeFc,
+          refundAmountFc,
+        };
+      }),
+    );
+  }
+
+  async function handleAdminResolveRefund(bookingId: string) {
+    if (!isAdmin) return;
+    const cloudTarget = cloudBookings?.find((b) => b.id === bookingId);
+    if (authUser && cloudUser && cloudTarget) {
+      await adminResolveRefund(bookingId, cloudTarget.amountFc, 'Arbitrage administrateur TUMAINI');
+      const [refreshed, refundedList] = await Promise.all([
+        fetchBookingsForUser(authUser.uid, cloudUser.role),
+        fetchRefundedBookingsForAdmin().catch(() => []),
+      ]);
+      setCloudBookings(refreshed);
+      setAdminRefundedBookings(refundedList);
+      return;
+    }
+
+    setLocalBookings((prev) =>
+      prev.map((b) => {
+        if (b.id !== bookingId || b.status !== 'litige') return b;
+        const {platformFeeFc, refundAmountFc} = computeRefundBreakdown(b.amountFc);
+        return {
+          ...b,
+          status: 'rembourse',
+          platformFeeFc,
+          refundAmountFc,
+        };
+      }),
+    );
+  }
+
   async function handleSignIn() {
     await signInWithGoogle();
+  }
+
+  async function handleEmailSignIn(email: string, password: string) {
+    await signInWithEmailPassword(email, password);
+  }
+
+  async function handleEmailSignUp(email: string, password: string) {
+    await signUpWithEmailPassword(email, password);
+  }
+
+  async function handleResetPassword(email: string) {
+    await sendPasswordReset(email);
+  }
+
+  function handleUserReloaded(reloaded: FirebaseUser | null) {
+    setAuthUser(reloaded);
+    setAuthVersion((v) => v + 1);
+    if (reloaded) {
+      fetchUserDoc(reloaded.uid)
+        .then(async (docProfile) => {
+          setCloudUser(docProfile);
+          if (docProfile) {
+            const userBookings = await fetchBookingsForUser(reloaded.uid, docProfile.role);
+            setCloudBookings(userBookings);
+            await refreshCloudFundis(reloaded, docProfile.role);
+          }
+        })
+        .catch(() => {
+          // keep current view state
+        });
+    }
   }
 
   async function handleSignOut() {
@@ -599,6 +757,9 @@ function TumainiApp() {
     startingPriceFc: number;
     bio: string;
     phone: string;
+    whatsapp: string;
+    publicEmail: string;
+    allowPublicContact: boolean;
   }) {
     if (!authUser) return;
     const existing = cloudFundis.find((f) => f.ownerUid === authUser.uid) ?? null;
@@ -616,15 +777,26 @@ function TumainiApp() {
     (b) => b.status === 'termine_a_valider',
   ).length;
   const activeRequestsCount = bookings.filter(
-    (b) => b.status === 'termine_a_valider' || b.status === 'bloque',
+    (b) => b.status === 'termine_a_valider' || b.status === 'bloque' || b.status === 'litige',
   ).length;
   const completedCount = bookings.filter((b) => b.status === 'libere').length;
+
+  const refundedPool =
+    isAdmin && adminRefundedBookings.length > 0
+      ? adminRefundedBookings
+      : bookings.filter((b) => b.status === 'rembourse');
+  const refundedCount = refundedPool.length;
+  const retainedFeesFc = refundedPool.reduce(
+    (sum, b) => sum + (b.platformFeeFc ?? computeRefundBreakdown(b.amountFc).platformFeeFc),
+    0,
+  );
 
   const activeBooking =
     bookings.find((b) => b.id === activeBookingId) ?? bookings[0];
 
   return (
     <div className="min-h-screen bg-[#F4F7F5] text-[#10243E]">
+      <SplashScreen durationMs={3000} />
       <DesktopTopBar
         currentScreen={screen}
         activeRequestsCount={pendingValidationCount}
@@ -717,10 +889,18 @@ function TumainiApp() {
             fundis={allFundis}
             language={profile.language}
             booking={activeBooking}
+            viewerRole={cloudUser?.role ?? 'client'}
+            isAdmin={isAdmin}
+            isCloudBooking={Boolean(
+              authUser && cloudUser && cloudBookings?.some((b) => b.id === activeBooking.id),
+            )}
             onBack={() => navigateTo('requests')}
             onMarkReadyForReview={(id) => void handleMarkReadyForReview(id)}
             onReleasePayment={(id, r, c) => void handleReleasePayment(id, r, c)}
             onReportIssue={(id, r, n) => void handleReportIssue(id, r, n)}
+            onSubmitProof={(id, proof) => handleSubmitDisputeProof(id, proof)}
+            onApproveRefund={(id) => handleApproveMutualRefund(id)}
+            onAdminResolveRefund={(id) => handleAdminResolveRefund(id)}
             onNewService={() => navigateTo('home')}
           />
         )}
@@ -749,7 +929,13 @@ function TumainiApp() {
             authLoading={!authReady}
             favoriteIds={favorites}
             completedCount={completedCount}
+            retainedFeesFc={retainedFeesFc}
+            refundedCount={refundedCount}
             onSignIn={handleSignIn}
+            onEmailSignIn={handleEmailSignIn}
+            onEmailSignUp={handleEmailSignUp}
+            onResetPassword={handleResetPassword}
+            onUserReloaded={handleUserReloaded}
             onSignOut={handleSignOut}
             onCompleteOnboarding={handleCompleteOnboarding}
             onUpdateProfile={handleUpdateProfile}
@@ -765,6 +951,12 @@ function TumainiApp() {
         activeRequestsCount={activeRequestsCount}
         language={profile.language}
         onNavigate={navigateTo}
+      />
+      <OfflineIndicator />
+      <HelpAssistant
+        language={profile.language}
+        onNavigate={navigateTo}
+        liftOnMobile={screen === 'profile'}
       />
     </div>
   );

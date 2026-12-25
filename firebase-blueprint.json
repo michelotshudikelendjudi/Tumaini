@@ -161,7 +161,7 @@
     },
     "FundiContact": {
       "title": "FundiContact",
-      "description": "Numéro de contact isolé d'un travailleur, accessible uniquement aux utilisateurs connectés et vérifiés.",
+      "description": "Coordonnées de contact choisies par un travailleur, lisibles en lecture seule pour le contacter (téléphone, WhatsApp, e-mail public).",
       "type": "object",
       "properties": {
         "fundiId": {
@@ -181,6 +181,19 @@
           "minLength": 9,
           "maxLength": 20,
           "pattern": "^\\+243 [89]\\d{2} \\d{3} \\d{3}$"
+        },
+        "whatsapp": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^(|\\+243 [89]\\d{2} \\d{3} \\d{3})$"
+        },
+        "publicEmail": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^(|[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,})$"
+        },
+        "allowPublicContact": {
+          "type": "boolean"
         },
         "updatedAt": {
           "type": "string",
@@ -254,7 +267,7 @@
         },
         "provider": {
           "type": "string",
-          "enum": ["mpesa", "airtel", "orange"]
+          "enum": ["mpesa", "airtel", "orange", "afrimoney", "illicocash"]
         },
         "phoneMasked": {
           "type": "string",
@@ -263,7 +276,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["bloque", "termine_a_valider", "libere", "litige"]
+          "enum": ["bloque", "termine_a_valider", "libere", "litige", "rembourse"]
         },
         "completedCaption": {
           "type": "string",
@@ -288,6 +301,22 @@
         "issueNote": {
           "type": "string",
           "maxLength": 400
+        },
+        "clientRefundAgreed": {
+          "type": "boolean"
+        },
+        "fundiRefundAgreed": {
+          "type": "boolean"
+        },
+        "fundiProofNote": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "platformFeeFc": {
+          "type": "integer"
+        },
+        "refundAmountFc": {
+          "type": "integer"
         },
         "createdAt": {
           "type": "string",
@@ -394,7 +423,7 @@
     },
     "/fundi_contacts/{fundiId}": {
       "schema": {"$ref": "#/entities/FundiContact"},
-      "description": "Numéro de téléphone des travailleurs, lisible uniquement par les comptes vérifiés connectés."
+      "description": "Coordonnées des travailleurs : lisibles uniquement si allowPublicContact est activé, ou par le propriétaire et l'admin."
     },
     "/bookings/{bookingId}": {
       "schema": {"$ref": "#/entities/Booking"},
