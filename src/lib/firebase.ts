@@ -31,7 +31,6 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
 import type {
   AppLanguage,
   Booking,
@@ -56,6 +55,7 @@ import {
 
 export const ADMIN_EMAIL = 'michelotshudikelendjudi@gmail.com';
 
+const firebaseConfig = __TUMAINI_FIREBASE_CONFIG__;
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);

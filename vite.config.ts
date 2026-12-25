@@ -6,7 +6,34 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const firebaseConfigPath = path.resolve(__dirname, 'firebase-applet-config.json');
+  let localFirebaseConfig: Record<string, string> = {};
+  if (fs.existsSync(firebaseConfigPath)) {
+    try {
+      localFirebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf-8')) as Record<string, string>;
+    } catch {
+      localFirebaseConfig = {};
+    }
+  }
+  const resolvedFirebaseConfig = {
+    projectId: process.env.VITE_FIREBASE_PROJECT_ID || localFirebaseConfig.projectId || '',
+    appId: process.env.VITE_FIREBASE_APP_ID || localFirebaseConfig.appId || '',
+    apiKey: process.env.VITE_FIREBASE_API_KEY || localFirebaseConfig.apiKey || '',
+    authDomain: process.env.VITE_FIREBASE_AUTH_DOMAIN || localFirebaseConfig.authDomain || '',
+    firestoreDatabaseId:
+      process.env.VITE_FIREBASE_DATABASE_ID || localFirebaseConfig.firestoreDatabaseId || '',
+    storageBucket:
+      process.env.VITE_FIREBASE_STORAGE_BUCKET || localFirebaseConfig.storageBucket || '',
+    messagingSenderId:
+      process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || localFirebaseConfig.messagingSenderId || '',
+    measurementId:
+      process.env.VITE_FIREBASE_MEASUREMENT_ID || localFirebaseConfig.measurementId || '',
+  };
+
   return {
+    define: {
+      __TUMAINI_FIREBASE_CONFIG__: JSON.stringify(resolvedFirebaseConfig),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -129,6 +156,20 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      fs: {
+        deny: [
+          '.env',
+          '.env.*',
+          'firebase-applet-config.json',
+          'firestore.rules',
+          'firebase-blueprint.json',
+          'security_spec.md',
+          'server.ts',
+          'bun.lock',
+          'package-lock.json',
+          '.git',
+        ],
+      },
     },
   };
 });

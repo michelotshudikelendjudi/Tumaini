@@ -1,8 +1,19 @@
 node_modules/
 build/
 dist/
+dev-dist/
 coverage/
 .DS_Store
 *.log
 .env*
 !.env.example
+# Firebase local config (use VITE_FIREBASE_* secrets on GitHub / CI)
+firebase-applet-config.json
+# Mobile signing credentials & compiled binaries
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+*.apk
+*.aab
+*.ipa

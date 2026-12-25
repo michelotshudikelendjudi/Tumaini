@@ -49,6 +49,8 @@ npx cap open ios       # puis Product → Archive avec votre compte Apple Develo
 
 ## 4. Avant la publication sur Play Store / App Store
 - **Signature de production** : créez un *keystore* Android (`.jks`) pour générer un `.aab` signé et un certificat Apple Developer pour signer le `.ipa`. Ne commitez jamais ces clés dans GitHub (utilisez les *GitHub Secrets*).
+- **Configuration Firebase (GitHub Secrets)** : le fichier `firebase-applet-config.json` est désormais ignoré par Git (`.gitignore`). Avant de lancer GitHub Actions, ajoutez les 7 *Repository Secrets* suivants dans **Settings → Secrets and variables → Actions** : `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_DATABASE_ID`.
+- **Restriction de la clé Web Firebase** : dans **Google Cloud Console → APIs & Services → Credentials**, restreignez la clé web par **référents HTTP** (vos domaines autorisés) et limitez les API autorisées (Identity Toolkit, Token Service, Cloud Firestore), puis résolvez l'alerte de scan dans l'onglet **Security** de GitHub.
 - **Firebase Auth** : ajoutez les domaines/identifiants Android (`cd.tumaini.app`) et iOS dans la console Firebase avant le lancement public.
 - **Paiements Mobile Money** : branchez les clés API officielles (M-Pesa, Airtel Money, Orange Money, Afrimoney, IllicoCash) exclusivement côté serveur (`server.ts` / secrets d'environnement).
 - **Recherche vocale** : configurez `GEMINI_API_KEY` côté serveur uniquement pour que l'application mobile appelle votre backend sécurisé.

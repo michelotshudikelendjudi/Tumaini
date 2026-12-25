@@ -106,11 +106,98 @@ function voiceRateLimiter(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+const API_RATE_MAX_REQUESTS = 60;
+const apiRateBuckets = new Map<string, {count: number; resetAt: number}>();
+
+function apiRateLimiter(req: Request, res: Response, next: NextFunction) {
+  const now = Date.now();
+  if (apiRateBuckets.size >= 1000) {
+    for (const [key, entry] of apiRateBuckets.entries()) {
+      if (entry.resetAt <= now) apiRateBuckets.delete(key);
+    }
+  }
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+  const entry = apiRateBuckets.get(ip);
+
+  if (!entry || entry.resetAt <= now) {
+    apiRateBuckets.set(ip, {count: 1, resetAt: now + RATE_WINDOW_MS});
+    next();
+    return;
+  }
+
+  if (entry.count >= API_RATE_MAX_REQUESTS) {
+    res.setHeader('Retry-After', String(Math.ceil((entry.resetAt - now) / 1000)));
+    res.status(429).json({
+      error: 'Trop de requêtes. Patientez une minute avant de réessayer.',
+    });
+    return;
+  }
+
+  entry.count += 1;
+  next();
+}
+
+const BLOCKED_PATH_PATTERNS: RegExp[] = [
+  /^\/\.(?:env|git|github|vscode|aistudio|htaccess|htpasswd|npmrc|bashrc)/i,
+  /^\/firebase-applet-config\.json$/i,
+  /^\/firebase-blueprint\.json$/i,
+  /^\/firestore\.rules$/i,
+  /^\/security_spec\.md$/i,
+  /^\/server\.ts$/i,
+  /^\/package(?:-lock)?\.json$/i,
+  /^\/bun\.lockb?$/i,
+  /^\/tsconfig\.json$/i,
+  /^\/eslint\.config\./i,
+  /^\/vite\.config\./i,
+  /^\/capacitor\.config\./i,
+  /^\/walkthrough\.md$/i,
+  /^\/MOBILE_BUILD_GUIDE\.md$/i,
+];
+
+function intrusionGuard(req: Request, res: Response, next: NextFunction) {
+  const rawUrl = req.originalUrl || req.url || '';
+  if (rawUrl.length > 2048 || rawUrl.includes('\0') || /%00/i.test(rawUrl)) {
+    res.status(400).json({error: 'Requête rejetée.'});
+    return;
+  }
+
+  let pathname = req.path || '/';
+  try {
+    pathname = decodeURIComponent(pathname);
+  } catch {
+    res.status(400).json({error: 'URL invalide.'});
+    return;
+  }
+
+  if (pathname.includes('\0') || /(?:^|\/)\.\.(?:\/|$)/.test(pathname)) {
+    res.status(403).json({error: 'Accès interdit.'});
+    return;
+  }
+
+  if (BLOCKED_PATH_PATTERNS.some((pattern) => pattern.test(pathname))) {
+    res.status(403).json({error: 'Accès interdit.'});
+    return;
+  }
+
+  if (pathname.startsWith('/api/')) {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    if (req.method === 'POST' && !req.is('application/json')) {
+      res.status(415).json({error: 'Format Content-Type application/json requis.'});
+      return;
+    }
+  }
+
+  next();
+}
+
 function securityHeaders(_req: Request, res: Response, next: NextFunction) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-DNS-Prefetch-Control', 'off');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
   res.setHeader('Permissions-Policy', 'camera=(), geolocation=(self), microphone=(self), payment=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   next();
 }
@@ -219,6 +306,8 @@ async function startServer() {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
   app.use(securityHeaders);
+  app.use(intrusionGuard);
+  app.use('/api', apiRateLimiter);
   app.use(express.json({limit: '16kb'}));
 
   app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
